@@ -8,10 +8,12 @@
 
 	let {
 		video,
-		showChannel = true
+		showChannel = true,
+		watchedAt
 	}: {
 		video: VideoCardData;
 		showChannel?: boolean;
+		watchedAt?: string | Date | null;
 	} = $props();
 
 	let preview = $state(false);
@@ -121,6 +123,9 @@
 			</a>
 			<p class="mt-0.5 text-[13px] text-(--text-secondary)">
 				{formatViews(video.viewCount)} • {timeAgo(video.createdAt)}
+				{#if watchedAt}
+					• {new Date(watchedAt).toLocaleDateString('ru-RU')}
+				{/if}
 			</p>
 		</div>
 	</div>

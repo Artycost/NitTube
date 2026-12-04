@@ -28,6 +28,7 @@ export type VideoCardData = {
 	progress?: number;
 	isShort?: boolean;
 	hasMusic?: boolean;
+	watchedAt?: string | Date | null;
 	user: Author;
 };
 

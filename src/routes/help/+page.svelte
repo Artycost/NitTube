@@ -125,7 +125,7 @@
 	.hero-copy { max-width: 700px; }
 	.eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 800; letter-spacing: 0.2em; color: rgb(255 255 255 / 0.55); }
 	.eyebrow-dot { width: 7px; height: 7px; border-radius: 999px; background: #fff; box-shadow: 0 0 14px rgb(255 255 255 / 0.9); }
-	h1 { margin-top: 18px; font-size: clamp(34px, 4.4vw, 56px); line-height: 1.04; font-weight: 800; letter-spacing: -0.045em; }
+	h1 { margin-top: 18px; font-family: 'Unbounded', var(--font-sans); font-size: clamp(30px, 4vw, 50px); line-height: 1.08; font-weight: 700; letter-spacing: -0.05em; }
 	.hero-text { max-width: 560px; margin-top: 18px; font-size: 14px; line-height: 1.7; color: rgb(255 255 255 / 0.66); }
 	.hero-art { position: relative; width: 260px; height: 220px; flex-shrink: 0; }
 	.art-ring { position: absolute; border-radius: 999px; border: 1px solid rgb(255 255 255 / 0.09); }

@@ -5,6 +5,7 @@ import type { PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { streams } from '#lib/server/db/schema';
 import { user } from '#lib/server/db/auth.schema';
+import { getUserSettings, isPrivateAccount } from '#lib/server/settings';
 import {
 	getComments,
 	getRecommendations,
@@ -14,6 +15,7 @@ import {
 	incrementViews,
 	isSubscribed
 } from '#lib/server/queries';
+import { getViewerKey, recordVideoView } from '#lib/server/analytics';
 
 export const load: PageServerLoad = async ({ params, locals, cookies, url }) => {
 	const [stream] = await db.select().from(streams).where(eq(streams.id, params.id)).limit(1);
@@ -53,6 +55,8 @@ export const load: PageServerLoad = async ({ params, locals, cookies, url }) => 
 
 	const isOwner = locals.user?.id === video.userId;
 	if (video.visibility !== 'public' && !isOwner) throw error(404, 'Видео не найдено');
+	if (!isOwner && (await isPrivateAccount(video.userId))) throw error(404, 'Видео не найдено');
+	const ownerSettings = await getUserSettings(video.userId);
 
 	const viewerId = locals.user?.id;
 
@@ -69,6 +73,12 @@ export const load: PageServerLoad = async ({ params, locals, cookies, url }) => 
 		cookies.set(cookieName, '1', { path: '/', maxAge: 60 * 60 * 6, httpOnly: true, sameSite: 'lax' });
 		await incrementViews(video.id);
 		video.viewCount += 1;
+		await recordVideoView({
+			videoId: video.id,
+			viewerId: viewerId ?? null,
+			viewerKey: getViewerKey(cookies, viewerId),
+			source: 'watch'
+		});
 	}
 
 	return {
@@ -78,6 +88,7 @@ export const load: PageServerLoad = async ({ params, locals, cookies, url }) => 
 		reaction,
 		subscribed,
 		progress,
-		isOwner
+		isOwner,
+		commentsEnabled: ownerSettings.comments
 	};
 };

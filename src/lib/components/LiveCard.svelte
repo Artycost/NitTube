@@ -25,7 +25,7 @@
 				<Icon name="theater" size={22} />
 			</span>
 		</div>
-		<span class="absolute top-2 left-2 rounded-md bg-(--text) px-1.5 py-0.5 text-[10px] font-bold text-(--bg)">LIVE</span>
+		<span class="badge-pop absolute top-2 left-2 rounded-md bg-(--text) px-1.5 py-0.5 text-[10px] font-bold text-(--bg)">LIVE</span>
 		<span class="absolute right-1.5 bottom-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-semibold text-white tabular-nums backdrop-blur-sm">
 			{formatViews(stream.viewers)}
 		</span>

@@ -4,7 +4,21 @@ import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { user } from '#lib/server/db/schema';
-import { getUserProfile } from '#lib/server/queries';
+import {
+	clearHistory,
+	getHistory,
+	getUserProfile
+} from '#lib/server/queries';
+import {
+	clearChannelViews,
+	getBlockedAccounts,
+	getChannelVisitors,
+	getUserSettings,
+	getViewedChannels,
+	saveUserSettings,
+	unblockAccount,
+	type UserSettings
+} from '#lib/server/settings';
 import { deleteUpload, MAX_BANNER_SIZE, saveUpload } from '#lib/server/files';
 import { copyrightReferences, copyrightStrikes } from '#lib/server/db/schema';
 import { activeStrikes, hashBytes } from '#lib/server/copyright';
@@ -40,7 +54,34 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.from(copyrightReferences)
 		.where(eq(copyrightReferences.ownerId, locals.user.id));
 
+	const settings = await getUserSettings(locals.user.id);
+	const [history, viewedChannels, visitors, blocked] = await Promise.all([
+		getHistory(locals.user.id),
+		getViewedChannels(locals.user.id),
+		settings.showHistory ? getChannelVisitors(locals.user.id) : Promise.resolve([]),
+		getBlockedAccounts(locals.user.id)
+	]);
+
 	return {
+		settings,
+		blocked: blocked.map((item) => ({
+			...item,
+			blockedAt: item.blockedAt ? new Date(item.blockedAt).toISOString() : null
+		})),
+		activity: {
+			videos: history.slice(0, 12).map((video) => ({
+				...video,
+				watchedAt: video.watchedAt ? new Date(video.watchedAt).toISOString() : null
+			})),
+			channels: viewedChannels.slice(0, 12).map((channel) => ({
+				...channel,
+				viewedAt: channel.viewedAt ? new Date(channel.viewedAt).toISOString() : null
+			})),
+			visitors: visitors.slice(0, 12).map((visitor) => ({
+				...visitor,
+				viewedAt: visitor.viewedAt ? new Date(visitor.viewedAt).toISOString() : null
+			}))
+		},
 		copyright: {
 			strikes: await activeStrikes(locals.user.id),
 			references: references.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }))
@@ -48,6 +89,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		profile: {
 			id: profile.id,
 			name: profile.name,
+			email: profile.email ?? '',
 			username: profile.username ?? '',
 			bio: profile.bio ?? '',
 			image: profile.image ?? '',
@@ -120,7 +162,7 @@ export const actions: Actions = {
 
 		if (bannerValue !== (profile.banner ?? null)) await deleteUpload(profile.banner);
 
-		return { success: true, banner: bannerValue ?? '' };
+		return { profileSaved: true, banner: bannerValue ?? '' };
 	},
 	registerCopyright: async ({ request, locals }) => {
 		if (!locals.user) throw redirect(302, '/login');
@@ -136,6 +178,50 @@ export const actions: Actions = {
 			title: title || file.name,
 			hash
 		});
-		return { success: true };
+		return { copyrightSaved: true };
+	},
+
+	saveSettings: async ({ request, locals }) => {
+		if (!locals.user) throw redirect(302, '/login');
+		const form = await request.formData();
+		const theme = text(form.get('theme'));
+		const rawLimit = Number(form.get('dailyLimit'));
+		const patch: Partial<UserSettings> = {
+			theme: theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system',
+			dailyLimit: Number.isFinite(rawLimit) ? Math.max(0, Math.min(1440, Math.round(rawLimit))) : 0
+		};
+		for (const key of [
+			'notifications',
+			'familyLinking',
+			'securityAlerts',
+			'profileSharing',
+			'privateAccount',
+			'showHistory',
+			'comments',
+			'mentions',
+			'downloads',
+			'compact',
+			'autoplay',
+			'music'
+		] as const) {
+			patch[key] = form.get(key) !== null;
+		}
+		const saved = await saveUserSettings(locals.user.id, patch);
+		return { settingsSaved: true, settings: saved };
+	},
+
+	clearHistory: async ({ locals }) => {
+		if (!locals.user) throw redirect(302, '/login');
+		await Promise.all([clearHistory(locals.user.id), clearChannelViews(locals.user.id)]);
+		return { historyCleared: true };
+	},
+
+	unblock: async ({ request, locals }) => {
+		if (!locals.user) throw redirect(302, '/login');
+		const form = await request.formData();
+		const blockedId = text(form.get('userId'));
+		if (!blockedId) return fail(400, { message: 'Аккаунт не указан' });
+		await unblockAccount(locals.user.id, blockedId);
+		return { unblocked: true };
 	}
 };

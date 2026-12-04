@@ -3,14 +3,16 @@
 	import { fly } from 'svelte/transition';
 	import { themeStore } from '#lib/stores/theme.svelte';
 	import { uiStore } from '#lib/stores/ui.svelte';
+	import { searchStore } from '#lib/stores/search.svelte';
 	import { clickOutside } from '#lib/actions/clickOutside';
 	import type { SessionUser } from '#lib/types';
+	import { buildNotificationRooms, type InboxNotification } from '#lib/notifications';
 	import Logo from './Logo.svelte';
 	import Icon from './Icon.svelte';
 	import Avatar from './Avatar.svelte';
 	import VerifiedBadge from './VerifiedBadge.svelte';
 
-	let { user, isAdmin = false, forceDrawer = false, notifications = [] }: { user: SessionUser | null; isAdmin?: boolean; forceDrawer?: boolean; notifications?: { id: string; title: string; channel: string; thumbnail: string | null }[] } = $props();
+	let { user, isAdmin = false, forceDrawer = false, hiddenOnMobile = false, notifications = [], notificationsUnread = 0 }: { user: SessionUser | null; isAdmin?: boolean; forceDrawer?: boolean; hiddenOnMobile?: boolean; notifications?: InboxNotification[]; notificationsUnread?: number } = $props();
 
 	let query = $state('');
 	let themeMenu = $state(false);
@@ -24,6 +26,8 @@
 		channels: []
 	});
 	let suggestTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const notificationRooms = $derived(buildNotificationRooms(notifications).slice(0, 5));
 
 	const themeOptions = [
 		{ value: 'light', label: 'Светлая', icon: 'sun' },
@@ -97,14 +101,26 @@
 	}
 </script>
 
-<header class="sticky top-0 z-50 border-b border-(--border) glass">
+<header class="header-motion sticky top-0 z-50 border-b border-(--border) glass {hiddenOnMobile ? 'hidden md:block' : ''}">
 	<div class="flex h-14 items-center gap-1.5 px-3 sm:px-4">
-		<button class="icon-btn" onclick={() => (forceDrawer ? (uiStore.mobileMenuOpen = !uiStore.mobileMenuOpen) : uiStore.toggleSidebar())} aria-label="Меню">
+		<button class="icon-btn hidden md:inline-flex" onclick={() => (forceDrawer ? (uiStore.mobileMenuOpen = !uiStore.mobileMenuOpen) : uiStore.toggleSidebar())} aria-label="Меню">
 			<Icon name="menu" size={22} />
 		</button>
 
 		<div class="ml-1 flex items-center">
 			<Logo />
+		</div>
+
+		<div class="ml-auto flex items-center gap-0.5 md:hidden">
+			<button class="icon-btn" onclick={() => searchStore.show()} aria-label="Поиск">
+				<Icon name="search" size={21} />
+			</button>
+			<a href="/notifications" class="icon-btn relative" aria-label="Уведомления">
+				<Icon name="bell" size={20} />
+				{#if notificationsUnread > 0}
+					<span class="badge-pop absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-(--text) px-1 text-[9px] font-bold text-(--bg)">{notificationsUnread > 99 ? '99+' : notificationsUnread}</span>
+				{/if}
+			</a>
 		</div>
 
 		<div class="mx-auto hidden w-full max-w-[600px] items-center gap-2 px-4 md:flex 2xl:max-w-[780px]">
@@ -176,7 +192,7 @@
 			</div>
 		</div>
 
-		<div class="ml-auto flex items-center gap-0.5 sm:gap-1">
+		<div class="ml-auto hidden items-center gap-0.5 sm:gap-1 md:flex">
 			<button
 				class="icon-btn md:hidden"
 				onclick={() => (uiStore.searchOpen = !uiStore.searchOpen)}
@@ -223,6 +239,10 @@
 							<a href="/studio" class="menu-item">
 								<Icon name="theater" size={19} />
 								<span>Студия стримов</span>
+							</a>
+							<a href="/studio/analytics" class="menu-item">
+								<Icon name="chart" size={19} />
+								<span>Студия</span>
 							</a>
 							<a href="/channel/{user.id}" class="menu-item">
 								<Icon name="user" size={19} />
@@ -285,27 +305,38 @@
 							themeMenu = false;
 						}}
 						aria-label="Уведомления"
-						title="Новые видео от подписок"
+						title="Входящие уведомления"
 					>
 						<Icon name="bell" size={20} />
-						{#if notifications.length > 0}
-							<span class="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-(--text) px-1 text-[9px] font-bold text-(--bg)">{notifications.length}</span>
+						{#if notificationsUnread > 0}
+							<span class="badge-pop absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-(--text) px-1 text-[9px] font-bold text-(--bg)">{notificationsUnread > 99 ? '99+' : notificationsUnread}</span>
 						{/if}
 					</button>
 					{#if notifMenu}
-						<div class="menu-panel top-11 right-0 w-[320px]" transition:fly={{ y: -6, duration: 140 }}>
-							<p class="px-3 py-2 text-[12px] font-bold">Новые видео от подписок</p>
+						<div class="menu-panel top-11 right-0 w-[340px]" transition:fly={{ y: -6, duration: 140 }}>
+							<p class="px-3 py-2 text-[12px] font-bold">Уведомления</p>
 							<div class="my-1 h-px bg-(--border)"></div>
-							{#if notifications.length > 0}
-								{#each notifications as item (item.id)}
-									<a href="/shorts?v={item.id}" class="menu-item" onclick={() => (notifMenu = false)}>
-										{#if item.thumbnail}<img src={item.thumbnail} alt="" class="h-9 w-14 shrink-0 rounded-[7px] object-cover" />{:else}<span class="h-9 w-14 shrink-0 rounded-[7px] bg-(--bg-subtle)"></span>{/if}
-										<span class="min-w-0 flex-1"><span class="block truncate text-[12px] font-medium">{item.title}</span><span class="block truncate text-[11px] text-(--text-tertiary)">{item.channel}</span></span>
+							{#if notificationRooms.length > 0}
+								{#each notificationRooms as room (room.id)}
+									<a href="/notifications/room/{room.id}" class="menu-item items-start" onclick={() => (notifMenu = false)}>
+										{#if room.personal}
+											<span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-(--bg-subtle)">
+												<Avatar name={room.senderName ?? 'Пользователь'} image={room.senderImage} id={room.senderName ?? 'vuetube'} size={30} />
+											</span>
+										{:else}
+											<span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-(--bg-subtle) text-(--text-secondary)"><Icon name={room.icon} size={15} /></span>
+										{/if}
+										<span class="min-w-0 flex-1">
+											<span class="flex items-center gap-1.5"><span class="block truncate text-[12px] font-semibold">{room.label}</span>{#if room.unread > 0}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-(--text)"></span>{/if}</span>
+											<span class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-(--text-tertiary)">{room.latest.body || room.latest.title}</span>
+										</span>
 									</a>
 								{/each}
 							{:else}
-								<p class="px-3 py-4 text-center text-[12px] text-(--text-tertiary)">Пока нет новых видео</p>
+								<p class="px-3 py-4 text-center text-[12px] text-(--text-tertiary)">Пока нет уведомлений</p>
 							{/if}
+							<div class="my-1 h-px bg-(--border)"></div>
+							<a href="/notifications" class="menu-item justify-center text-[12px] font-semibold" onclick={() => (notifMenu = false)}>Открыть входящие</a>
 						</div>
 					{/if}
 				</div>
@@ -356,6 +387,14 @@
 								<Icon name="user" size={18} />
 								<span>Мой канал</span>
 							</a>
+							<a href="/history" class="menu-item">
+								<Icon name="history" size={18} />
+								<span>История просмотров</span>
+							</a>
+							<a href="/studio/analytics" class="menu-item">
+								<Icon name="chart" size={18} />
+								<span>Студия</span>
+							</a>
 							<a href="/settings" class="menu-item">
 								<Icon name="settings" size={18} />
 								<span>Настройки</span>
@@ -384,39 +423,4 @@
 			{/if}
 		</div>
 	</div>
-
-	{#if uiStore.searchOpen}
-		<div class="border-t border-(--border) px-3 py-2.5 md:hidden">
-			<div class="relative" use:clickOutside={() => (suggestOpen = false)}>
-				<form action="/results" method="GET" class="flex h-10 w-full" onsubmit={() => { uiStore.searchOpen = false; suggestOpen = false; }}>
-					<input
-						bind:value={query}
-						name="q"
-						class="field h-10 w-full rounded-full px-4"
-						placeholder="Введите запрос"
-						aria-label="Поиск"
-						autocomplete="off"
-					/>
-					<button class="icon-btn ml-1" aria-label="Найти">
-						<Icon name="search" size={20} />
-					</button>
-				</form>
-
-				{#if suggestOpen && suggestions.videos.length > 0}
-					<div class="menu-panel top-[calc(100%+8px)] right-0 left-0 max-h-[360px] overflow-y-auto" transition:fly={{ y: -6, duration: 140 }}>
-						{#each suggestions.videos as item (item.id)}
-							<a href="/watch/{item.id}" class="menu-item" onclick={() => { suggestOpen = false; uiStore.searchOpen = false; }}>
-								{#if item.thumbnail}
-									<img src={item.thumbnail} alt="" class="h-9 w-14 shrink-0 rounded-[7px] object-cover" />
-								{:else}
-									<span class="flex h-9 w-14 shrink-0 items-center justify-center rounded-[7px] bg-(--bg-subtle)"><Icon name="play" size={14} /></span>
-								{/if}
-								<span class="min-w-0 flex-1 truncate text-[13px] font-medium">{item.title}</span>
-							</a>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		</div>
-	{/if}
 </header>

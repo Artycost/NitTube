@@ -1,5 +1,15 @@
 import { db } from './db';
-import { comments, commentLikes, likes, streams, subscriptions, user, videos, watchHistory } from './db/schema';
+import {
+	comments,
+	commentLikes,
+	likes,
+	streams,
+	subscriptions,
+	user,
+	userSettings,
+	videos,
+	watchHistory
+} from './db/schema';
 import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Author, ChannelSummary, CommentData, VideoCardData } from '#lib/types';
 import { getViewerSignals, rankCandidates } from './recommendations';
@@ -34,6 +44,9 @@ const videoColumns = {
 	hasMusic: videos.hasMusic,
 	userId: videos.userId
 };
+
+// Видео приватных аккаунтов не участвуют в публичном обнаружении контента.
+const publicAccountOnly = or(isNull(userSettings.userId), eq(userSettings.privateAccount, false));
 
 export type FeedVideo = VideoCardData & {
 	category: string | null;
@@ -80,11 +93,13 @@ export async function getFeed(category?: string, viewerId?: string | null, seed?
 	// Shorts показываются отдельной полкой и не дублируются в сетке рекомендаций.
 	const conditions = [eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), or(eq(videos.isShort, false), isNull(videos.isShort))];
 	if (category && category !== 'Все') conditions.push(eq(videos.category, category));
+	conditions.push(publicAccountOnly);
 
 	const rows = await db
 		.select({ video: videoColumns, author: authorColumns })
 		.from(videos)
 		.innerJoin(user, eq(videos.userId, user.id))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
 		.where(and(...conditions))
 		.orderBy(desc(videos.publishedAt))
 		.limit(240);
@@ -99,7 +114,8 @@ export async function getShorts(viewerId?: string | null, seed?: string): Promis
 		.select({ video: videoColumns, author: authorColumns })
 		.from(videos)
 		.innerJoin(user, eq(videos.userId, user.id))
-		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), eq(videos.isShort, true)))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
+		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), eq(videos.isShort, true), publicAccountOnly))
 		.orderBy(desc(videos.publishedAt))
 		.limit(120);
 
@@ -108,12 +124,34 @@ export async function getShorts(viewerId?: string | null, seed?: string): Promis
 	return rankCandidates(rows, signals, seed ?? 'shorts', { limit: 30 }).map((row) => mapVideo(row));
 }
 
+// Любое публичное видео можно открыть в полноэкранном плеере Shorts
+// (например, горизонтальный ролик по прямой ссылке).
+export async function getShortsVideo(id: string): Promise<FeedVideo | null> {
+	const [row] = await db
+		.select({ video: videoColumns, author: authorColumns })
+		.from(videos)
+		.innerJoin(user, eq(videos.userId, user.id))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
+		.where(
+			and(
+				eq(videos.id, id),
+				eq(videos.visibility, 'public'),
+				ne(videos.copyrightStatus, 'claimed'),
+				publicAccountOnly
+			)
+		)
+		.limit(1);
+
+	return row ? mapVideo(row) : null;
+}
+
 export async function getTrending(): Promise<FeedVideo[]> {
 	const rows = await db
 		.select({ video: videoColumns, author: authorColumns })
 		.from(videos)
 		.innerJoin(user, eq(videos.userId, user.id))
-		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed')))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
+		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), publicAccountOnly))
 		.orderBy(desc(videos.viewCount), desc(videos.publishedAt))
 		.limit(48);
 
@@ -147,7 +185,8 @@ export async function getRecommendations(videoId: string, category: string | nul
 		.select({ video: videoColumns, author: authorColumns })
 		.from(videos)
 		.innerJoin(user, eq(videos.userId, user.id))
-		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), ne(videos.id, videoId)))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
+		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), ne(videos.id, videoId), publicAccountOnly))
 		.orderBy(desc(videos.publishedAt))
 		.limit(96);
 
@@ -369,7 +408,8 @@ export async function searchVideos(query: string) {
 		.select({ video: videoColumns, author: authorColumns })
 		.from(videos)
 		.innerJoin(user, eq(videos.userId, user.id))
-		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), or(...conditions)))
+		.leftJoin(userSettings, eq(userSettings.userId, videos.userId))
+		.where(and(eq(videos.visibility, 'public'), ne(videos.copyrightStatus, 'claimed'), or(...conditions), publicAccountOnly))
 		.orderBy(desc(videos.publishedAt))
 		.limit(48);
 

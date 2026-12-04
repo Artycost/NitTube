@@ -8,7 +8,7 @@
 		description,
 		children
 	}: {
-		icon?: 'film' | 'history' | 'search' | 'upload' | 'subscriptions' | 'users' | 'heart' | 'video';
+		icon?: 'film' | 'history' | 'search' | 'upload' | 'subscriptions' | 'users' | 'heart' | 'video' | 'bell';
 		title: string;
 		description: string;
 		children?: Snippet;

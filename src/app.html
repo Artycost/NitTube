@@ -1,10 +1,41 @@
 <!doctype html>
-<html lang="ru" class="dark">
+<html lang="ru">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
-		<meta name="theme-color" content="#0b0c0e" />
+		<meta name="theme-color" content="#0a0a0b" />
+		<script>
+			// Тема применяется до отрисовки, чтобы не было мигания тёмной темы.
+			(function () {
+				try {
+					var stored = localStorage.getItem('theme');
+					var theme =
+						stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+					var dark =
+						theme === 'dark' ||
+						(theme === 'system' &&
+							window.matchMedia('(prefers-color-scheme: dark)').matches);
+					var root = document.documentElement;
+					root.classList.toggle('dark', dark);
+					root.classList.toggle('light', !dark);
+					root.style.colorScheme = dark ? 'dark' : 'light';
+					var scheme = document.querySelector('meta[name="color-scheme"]');
+					if (scheme) scheme.setAttribute('content', dark ? 'dark' : 'light');
+					var color = document.querySelector('meta[name="theme-color"]');
+					if (color) color.setAttribute('content', dark ? '#0a0a0b' : '#ffffff');
+
+					// На страницах входа прячем текст до готовности шрифтов,
+					// чтобы не было видно подмены шрифта (мигания).
+					if (location.pathname === '/login' || location.pathname === '/register') {
+						root.classList.add('auth-intro');
+						setTimeout(function () {
+							root.classList.remove('auth-intro');
+						}, 3000);
+					}
+				} catch (e) {}
+			})();
+		</script>
 		<meta
 			name="description"
 			content="VueTube — смотрите, загружайте и делитесь видео. Современная видеоплатформа."
@@ -12,7 +43,7 @@
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link
-			href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..800&family=Manrope:wght@500..800&display=swap"
+			href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..800&family=Manrope:wght@500..800&family=Unbounded:wght@300..800&display=swap"
 			rel="stylesheet"
 		/>
 		%sveltekit.head%

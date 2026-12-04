@@ -55,7 +55,7 @@
 			<input type="password" name="password" placeholder="Минимум 6 символов" class="field h-12 w-full px-4" required minlength="6" autocomplete="new-password" />
 		</label>
 
-		<button type="submit" class="btn-primary mt-2 h-12 w-full text-[14px]" disabled={loading}>
+		<button type="submit" class="btn-primary mt-2 h-auto min-h-12 w-full py-2 text-[14px] whitespace-normal" disabled={loading}>
 			{#if loading}
 				Создаём...
 			{:else}

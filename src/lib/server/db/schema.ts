@@ -225,4 +225,86 @@ export const watchHistory = sqliteTable(
 	(table) => [uniqueIndex('watch_history_user_video_unique').on(table.userId, table.videoId)]
 );
 
+// События просмотров — источник правды для аналитики за период.
+export const videoViews = sqliteTable(
+	'video_views',
+	{
+		id: text('id').primaryKey(),
+		videoId: text('video_id')
+			.notNull()
+			.references(() => videos.id, { onDelete: 'cascade' }),
+		viewerId: text('viewer_id').references(() => user.id, { onDelete: 'set null' }),
+		viewerKey: text('viewer_key').notNull(),
+		source: text('source').notNull().default('watch'),
+		secondsWatched: integer('seconds_watched').notNull().default(0),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+	},
+	(table) => [
+		index('video_views_video_idx').on(table.videoId),
+		index('video_views_created_idx').on(table.createdAt),
+		index('video_views_viewer_idx').on(table.viewerKey)
+	]
+);
+
+// Платформенные уведомления: новости для всех (user_id = null) и адресные сообщения.
+export const notifications = sqliteTable(
+	'notifications',
+	{
+		id: text('id').primaryKey(),
+		createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+		userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+		kind: text('kind').notNull().default('news'),
+		title: text('title').notNull(),
+		body: text('body').notNull().default(''),
+		href: text('href'),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+	},
+	(table) => [
+		index('notifications_created_idx').on(table.createdAt),
+		index('notifications_user_idx').on(table.userId)
+	]
+);
+
+export const notificationReads = sqliteTable(
+	'notification_reads',
+	{
+		id: text('id').primaryKey(),
+		notificationId: text('notification_id')
+			.notNull()
+			.references(() => notifications.id, { onDelete: 'cascade' }),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		readAt: integer('read_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+	},
+	(table) => [uniqueIndex('notification_read_unique').on(table.notificationId, table.userId)]
+);
+
+// Настройки аккаунта: JSON с основными флагами + отдельные колонки для фильтрации в SQL.
+export const userSettings = sqliteTable('user_settings', {
+	userId: text('user_id')
+		.primaryKey()
+		.references(() => user.id, { onDelete: 'cascade' }),
+	values: text('values').notNull(),
+	privateAccount: integer('private_account', { mode: 'boolean' }).notNull().default(false),
+	allowComments: integer('allow_comments', { mode: 'boolean' }).notNull().default(true),
+	allowDownloads: integer('allow_downloads', { mode: 'boolean' }).notNull().default(true),
+	updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+});
+
+// История просмотров каналов (посетитель -> владелец канала).
+export const channelViews = sqliteTable(
+	'channel_views',
+	{
+		id: text('id').primaryKey(),
+		viewerId: text('viewer_id').references(() => user.id, { onDelete: 'cascade' }),
+		ownerId: text('owner_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+		updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+	},
+	(table) => [uniqueIndex('channel_views_viewer_owner_unique').on(table.viewerId, table.ownerId)]
+);
+
 export * from './auth.schema';

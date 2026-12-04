@@ -1,14 +1,18 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { fly } from 'svelte/transition';
+	import { fly, fade } from 'svelte/transition';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import ShortIcon from '#lib/components/ShortIcon.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import FormattedDescription from '#lib/components/FormattedDescription.svelte';
 	import CommentMenu from '#lib/components/CommentMenu.svelte';
 	import VerifiedBadge from '#lib/components/VerifiedBadge.svelte';
 	import { clickOutside } from '#lib/actions/clickOutside';
 	import { toasts } from '#lib/stores/toast.svelte';
+	import { settingsStore } from '#lib/stores/settings.svelte';
+	import { searchStore } from '#lib/stores/search.svelte';
 	import { formatCompact, formatViews, timeAgo } from '#lib/utils/format';
 	import type { PageData } from './$types';
 
@@ -33,15 +37,19 @@
 		data.shorts.filter((s) => !hiddenIds.includes(s.id) && !hiddenChannels.includes(s.user.id))
 	);
 	const current = $derived(visibleShorts[index]);
+	const trackedShorts = new Set<string>();
 	let videoEl = $state<HTMLVideoElement>();
 	let frameEl = $state<HTMLDivElement>();
 	let direction = $state(1);
 	let touchStartY = $state(0);
-	let muted = $state(false);
-	let volume = $state(0.5);
-	let soundBlocked = $state(false);
-	let volumeBar = $state<HTMLDivElement>();
-	let volumeDragging = $state(false);
+	let touchStartX = $state(0);
+	let touchStartTime = 0;
+	let dragY = $state(0);
+	let outgoingThumb = $state<string | null>(null);
+	let isLandscape = $state(false);
+	let dragging = $state(false);
+	let dragSettling = $state(false);
+	let suppressClick = $state(false);
 	let commentsOpen = $state(false);
 	let comments = $state<{ id: string; content: string; createdAt: string; likeCount: number; user: { name: string; image: string | null; id: string; verified?: boolean; creator?: boolean }; pinned?: boolean; replies: { id: string; content: string; createdAt: string; user: { name: string; image: string | null; id: string } }[] }[]>([]);
 	let commentText = $state('');
@@ -55,7 +63,7 @@
 	let disliked = $state(false);
 	let likeBurst = $state(false);
 	let reposted = $state(false);
-	let sheet = $state<'share' | 'repost' | 'sound' | null>(null);
+	let sheet = $state<'share' | 'repost' | null>(null);
 	let likeCount = $state(0);
 	let progress = $state(0);
 	let shortTime = $state(0);
@@ -73,58 +81,19 @@
 	let captionText = $state('');
 	const isOwn = $derived(Boolean(user && current && user.id === current.user.id));
 
+	// Шортсы играют со звуком, горизонтальные полные ролики — без звука.
 	$effect(() => {
 		if (!videoEl) return;
-		videoEl.muted = muted;
-		videoEl.volume = volume;
+		videoEl.muted = isLandscape;
+		videoEl.volume = 1;
 	});
-
-	$effect(() => {
-		const stored = localStorage.getItem('vuetube:shorts-volume');
-		if (stored !== null) {
-			const value = Number(stored);
-			if (Number.isFinite(value)) volume = Math.min(1, Math.max(0, value));
-		}
-		muted = false;
-	});
-
-	function setVolumeFromX(clientX: number) {
-		if (!volumeBar) return;
-		const rect = volumeBar.getBoundingClientRect();
-		if (!rect.width) return;
-		const value = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-		volume = Math.round(value * 1000) / 1000;
-		muted = volume === 0;
-		soundBlocked = false;
-		localStorage.setItem('vuetube:shorts-volume', String(volume));
-	}
-
-	function onVolumePointerDown(event: PointerEvent) {
-		try {
-			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-		} catch {
-			// synthetic pointers may not support capture
-		}
-		volumeDragging = true;
-		setVolumeFromX(event.clientX);
-	}
-
-	function onVolumePointerMove(event: PointerEvent) {
-		if (volumeDragging) setVolumeFromX(event.clientX);
-	}
-
-	function onVolumePointerUp(event: PointerEvent) {
-		if (!volumeDragging) return;
-		volumeDragging = false;
-		try {
-			(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
-		} catch {
-			// pointer capture may already be gone
-		}
-	}
 
 	$effect(() => {
 		if (!current) return;
+		if (!trackedShorts.has(current.id)) {
+			trackedShorts.add(current.id);
+			fetch(`/api/videos/${current.id}/view`, { method: 'POST' }).catch(() => {});
+		}
 		liked = false;
 		commentsOpen = false;
 		comments = [];
@@ -133,18 +102,20 @@
 		loadReaction();
 		if (videoEl) {
 			videoEl.currentTime = 0;
-			videoEl.muted = false;
-			videoEl.play().catch(() => {
-				muted = true;
-				soundBlocked = true;
-				videoEl!.muted = true;
-				videoEl!.play().catch(() => {});
-			});
+			videoEl.muted = isLandscape;
+			videoEl.volume = 1;
+			videoEl.play().catch(() => {});
 		}
 	});
 
 	$effect(() => {
 		if (index >= visibleShorts.length) index = Math.max(0, visibleShorts.length - 1);
+	});
+
+	$effect(() => {
+		// Ориентацию определяем заново для каждого ролика.
+		current?.id;
+		isLandscape = false;
 	});
 
 	$effect(() => {
@@ -180,52 +151,189 @@
 			.catch(() => {});
 	});
 
+	let slideFrom: number | null = null;
+
 	$effect(() => {
 		const i = index;
 		const el = frameEl;
 		if (i < 0 || !el || !initialized) return;
+		const height = typeof window !== 'undefined' ? window.innerHeight : 800;
+		// Если листали пальцем — новый ролик выезжает с той стороны,
+		// где уже был виден его край, без скачков.
+		const from =
+			slideFrom !== null ? slideFrom + (slideFrom < 0 ? height : -height) : direction * 120;
+		slideFrom = null;
 		el.animate(
 			[
-				{ transform: `translateY(${direction * 64}px) scale(0.98)`, opacity: 0.3 },
-				{ transform: 'translateY(0) scale(1)', opacity: 1 }
+				{ transform: `translate3d(0, ${from}px, 0)` },
+				{ transform: 'translate3d(0, 0, 0)' }
 			],
-			{ duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+			{ duration: 380, easing: 'cubic-bezier(0.22, 1.05, 0.3, 1)' }
 		);
 	});
 
+	function shortUrl(i: number) {
+		return `/shorts?v=${visibleShorts[i].id}`;
+	}
+
+	function syncIndexFromUrl() {
+		const id = new URL(window.location.href).searchParams.get('v');
+		if (!id) return;
+		const i = visibleShorts.findIndex((s) => s.id === id);
+		if (i >= 0 && i !== index) {
+			direction = i > index ? 1 : -1;
+			index = i;
+		}
+	}
+
+	let wasPlayingBeforeHide = false;
+
+	function onVisibilityChange() {
+		if (!videoEl) return;
+		if (document.hidden) {
+			wasPlayingBeforeHide = !videoEl.paused;
+			videoEl.pause();
+		} else if (wasPlayingBeforeHide) {
+			wasPlayingBeforeHide = false;
+			videoEl.play().catch(() => {});
+		}
+	}
+
+	onMount(() => {
+		// Синхронизируем индекс с ?v=, затем запоминаем ролик в истории,
+		// чтобы «назад» возвращал к предыдущему, а не уводил со страницы.
+		const id = new URL(window.location.href).searchParams.get('v');
+		if (id) {
+			const i = visibleShorts.findIndex((s) => s.id === id);
+			if (i >= 0) index = i;
+		}
+		history.replaceState({ ...history.state, short: index }, '', shortUrl(index));
+		window.addEventListener('popstate', syncIndexFromUrl);
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		return () => {
+			window.removeEventListener('popstate', syncIndexFromUrl);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+			// Освобождаем декодер при уходе со страницы — иначе после возврата
+			// видео может зависнуть или начать лагать.
+			videoEl?.pause();
+			videoEl?.removeAttribute('src');
+			videoEl?.load();
+		};
+	});
+
+	function rememberOutgoing() {
+		outgoingThumb = current?.thumbnail ?? null;
+		setTimeout(() => (outgoingThumb = null), 480);
+	}
+
 	function next() {
 		if (index < visibleShorts.length - 1) {
+			rememberOutgoing();
 			direction = 1;
 			index += 1;
-			history.replaceState(null, '', `/shorts?v=${visibleShorts[index].id}`);
+			history.pushState({ ...history.state, short: index }, '', shortUrl(index));
+		} else {
+			slideFrom = null;
 		}
 	}
 
 	function prev() {
-		if (index > 0) {
-			direction = -1;
-			index -= 1;
-			history.replaceState(null, '', `/shorts?v=${visibleShorts[index].id}`);
+		if (index <= 0) {
+			slideFrom = null;
+			return;
 		}
+		direction = -1;
+		if ((history.state?.short ?? 0) > 0) {
+			// Возвращаемся по истории — тогда работает и системная кнопка «назад».
+			rememberOutgoing();
+			history.back();
+			return;
+		}
+		rememberOutgoing();
+		index -= 1;
+		history.replaceState({ ...history.state, short: index }, '', shortUrl(index));
 	}
 
 	function onWheel(event: WheelEvent) {
 		if (wheelLock) return;
 		wheelLock = true;
-		setTimeout(() => (wheelLock = false), 600);
+		setTimeout(() => (wheelLock = false), 450);
 		if (event.deltaY > 0) next();
 		else prev();
 	}
 
 	function onTouchStart(event: TouchEvent) {
-		touchStartY = event.touches[0]?.clientY ?? 0;
+		if (event.touches.length !== 1) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest('.comments-sheet, .comments-panel, .comments-backdrop, .sheet-backdrop, .short-actions, input, textarea')) {
+			dragging = false;
+			return;
+		}
+		const touch = event.touches[0];
+		touchStartY = touch.clientY;
+		touchStartX = touch.clientX;
+		touchStartTime = performance.now();
+		dragY = 0;
+		dragSettling = false;
+		dragging = true;
 	}
 
-	function onTouchEnd(event: TouchEvent) {
-		const delta = touchStartY - (event.changedTouches[0]?.clientY ?? touchStartY);
-		if (Math.abs(delta) < 60) return;
-		if (delta > 0) next();
-		else prev();
+	function onTouchMove(event: TouchEvent) {
+		if (!dragging) return;
+		const touch = event.touches[0];
+		if (!touch) return;
+		const dy = touch.clientY - touchStartY;
+		const dx = touch.clientX - touchStartX;
+		if (Math.abs(dx) > 24 && Math.abs(dx) > Math.abs(dy)) {
+			dragging = false;
+			dragY = 0;
+			return;
+		}
+		const atStart = index <= 0 && dy > 0;
+		const atEnd = index >= visibleShorts.length - 1 && dy < 0;
+		dragY = atStart || atEnd ? dy * 0.28 : dy;
+		if (Math.abs(dragY) > 2) event.preventDefault();
+	}
+
+	function onTouchEnd() {
+		if (!dragging) return;
+		dragging = false;
+		const moved = Math.abs(dragY);
+		if (moved > 8) {
+			suppressClick = true;
+			setTimeout(() => (suppressClick = false), 320);
+		}
+		const height = typeof window !== 'undefined' ? window.innerHeight : 800;
+		const threshold = Math.min(90, height * 0.1);
+		const elapsed = Math.max(1, performance.now() - touchStartTime);
+		const fling = Math.abs(dragY) / elapsed > 0.55 && Math.abs(dragY) > 24;
+		if (dragY <= -threshold || (fling && dragY < 0)) {
+			slideFrom = dragY;
+			dragY = 0;
+			dragSettling = true;
+			next();
+			setTimeout(() => (dragSettling = false), 480);
+			return;
+		}
+		if (dragY >= threshold || (fling && dragY > 0)) {
+			slideFrom = dragY;
+			dragY = 0;
+			dragSettling = true;
+			prev();
+			setTimeout(() => (dragSettling = false), 480);
+			return;
+		}
+		dragSettling = true;
+		dragY = 0;
+		setTimeout(() => (dragSettling = false), 340);
+	}
+
+	function onTouchCancel() {
+		if (!dragging) return;
+		dragging = false;
+		dragSettling = true;
+		dragY = 0;
+		setTimeout(() => (dragSettling = false), 340);
 	}
 
 	function onKeydown(event: KeyboardEvent) {
@@ -235,7 +343,7 @@
 	}
 
 	function togglePlay() {
-		if (!videoEl) return;
+		if (!videoEl || suppressClick) return;
 		if (videoEl.paused) videoEl.play().catch(() => {});
 		else videoEl.pause();
 	}
@@ -244,6 +352,11 @@
 		if (!videoEl || !videoEl.duration) return;
 		shortTime = videoEl.currentTime;
 		progress = (videoEl.currentTime / videoEl.duration) * 100;
+	}
+
+	function onVideoMeta() {
+		if (!videoEl) return;
+		isLandscape = videoEl.videoWidth > videoEl.videoHeight;
 	}
 
 	function parseShortVtt(text: string) {
@@ -309,7 +422,7 @@
 		}
 	}
 
-	function openSheet(type: 'share' | 'repost' | 'sound') {
+	function openSheet(type: 'share' | 'repost') {
 		sheet = sheet === type ? null : type;
 	}
 
@@ -325,6 +438,11 @@
 
 	function downloadVideo() {
 		if (!current) return;
+		if (!settingsStore.values.downloads) {
+			toasts.error('Скачивание видео отключено в настройках');
+			sheet = null;
+			return;
+		}
 		const link = document.createElement('a');
 		link.href = current.videoUrl;
 		link.download = `${current.title.slice(0, 60) || 'short'}.mp4`;
@@ -349,7 +467,7 @@
 			disliked = data.reaction === -1;
 			if (liked) {
 				likeBurst = true;
-				setTimeout(() => (likeBurst = false), 620);
+				setTimeout(() => (likeBurst = false), 900);
 			}
 		}
 		sheet = null;
@@ -414,7 +532,7 @@
 		likeCount += nextLiked ? 1 : -1;
 		if (nextLiked) {
 			likeBurst = true;
-			setTimeout(() => (likeBurst = false), 620);
+			setTimeout(() => (likeBurst = false), 900);
 		}
 		fetch(`/api/videos/${current.id}/reaction`, {
 			method: 'POST',
@@ -484,9 +602,53 @@
 			: [...expandedReplies, id];
 	}
 
+	let sheetDrag = $state(0);
+	let sheetDragging = $state(false);
+	let sheetSettling = $state(false);
+	let sheetStart = 0;
+
 	async function openComments() {
+		sheetDrag = 0;
 		commentsOpen = true;
 		await Promise.all([loadComments(), loadReaction()]);
+	}
+
+	function closeComments() {
+		commentsOpen = false;
+		sheetDrag = 0;
+	}
+
+	function sheetDown(event: PointerEvent) {
+		sheetDragging = true;
+		sheetSettling = false;
+		sheetStart = event.clientY;
+		try {
+			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		} catch {
+			// synthetic pointers may not support capture
+		}
+	}
+
+	function sheetMove(event: PointerEvent) {
+		if (!sheetDragging) return;
+		sheetDrag = Math.max(0, event.clientY - sheetStart);
+	}
+
+	function sheetUp(event: PointerEvent) {
+		if (!sheetDragging) return;
+		sheetDragging = false;
+		try {
+			(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+		} catch {
+			// pointer capture may already be gone
+		}
+		if (sheetDrag > 100) {
+			closeComments();
+			return;
+		}
+		sheetSettling = true;
+		sheetDrag = 0;
+		setTimeout(() => (sheetSettling = false), 320);
 	}
 
 	async function postComment(parentId?: string) {
@@ -514,8 +676,52 @@
 <svelte:window onkeydown={onKeydown} />
 
 {#if current}
-	<div class="relative flex min-h-[calc(100dvh-3.5rem)] items-center justify-center gap-3 overflow-hidden px-3 py-3 sm:gap-5" role="region" aria-label="Shorts" onwheel={onWheel} ontouchstart={onTouchStart} ontouchend={onTouchEnd}>
-		<div bind:this={frameEl} class="short-frame relative flex h-[calc(100dvh-5.5rem)] max-h-[940px] overflow-hidden rounded-[16px] bg-black shadow-2xl">
+	<div
+		class="relative flex h-[calc(100dvh-62px)] min-h-[calc(100dvh-62px)] w-full items-center justify-center overflow-hidden overscroll-none md:h-auto md:min-h-[calc(100dvh-3.5rem)] md:gap-5 md:px-3 md:py-3"
+		class:short-settling={dragSettling}
+		style="--short-drag:{dragY}px"
+		role="region"
+		aria-label="Shorts"
+		onwheel={onWheel}
+		ontouchstart={onTouchStart}
+		ontouchmove={onTouchMove}
+		ontouchend={onTouchEnd}
+		ontouchcancel={onTouchCancel}
+	>
+		{#if outgoingThumb}
+			<div class="short-outgoing md:hidden" aria-hidden="true">
+				<img src={outgoingThumb} alt="" />
+				<span class="short-neighbor-shade"></span>
+			</div>
+		{/if}
+
+		{#if dragY !== 0}
+			{@const neighbor = dragY < 0 ? visibleShorts[index + 1] : visibleShorts[index - 1]}
+			{#if neighbor}
+				<div
+					class="short-neighbor md:hidden"
+					style="transform: translate3d(0, {dragY < 0 ? `calc(100% - ${Math.abs(dragY)}px)` : `calc(-100% + ${dragY}px)`}, 0)"
+				>
+					{#if neighbor.thumbnail}
+						<img src={neighbor.thumbnail} alt="" />
+					{:else}
+						<video src={neighbor.videoUrl} muted playsinline preload="metadata"></video>
+					{/if}
+					<span class="short-neighbor-shade"></span>
+				</div>
+			{/if}
+		{/if}
+
+		<div bind:this={frameEl} class="short-frame relative flex h-full w-full overflow-hidden bg-black md:h-[calc(100dvh-5.5rem)] md:max-h-[940px] md:w-auto md:rounded-[16px] md:shadow-2xl" class:landscape-frame={isLandscape}>
+			{#if isLandscape}
+				<div class="short-backdrop" aria-hidden="true">
+					{#if current.thumbnail}
+						<img src={current.thumbnail} alt="" />
+					{/if}
+					<span class="short-backdrop-shade"></span>
+				</div>
+			{/if}
+
 			<video
 				bind:this={videoEl}
 				src={current.videoUrl}
@@ -523,8 +729,11 @@
 				autoplay
 				loop
 				playsinline
-				muted={muted}
-				class="h-full w-full object-contain"
+				muted={isLandscape}
+				class="short-video h-full w-full"
+				class:landscape={isLandscape}
+				onloadedmetadata={onVideoMeta}
+				oncanplay={onVideoMeta}
 				onplay={() => (playing = true)}
 				onpause={() => (playing = false)}
 				ontimeupdate={onTimeUpdate}
@@ -533,28 +742,14 @@
 
 			<div class="absolute inset-x-2 top-2 z-20 flex items-center justify-between gap-2">
 				<div class="flex items-center gap-1.5">
-					<button class="top-glass" onclick={() => { muted = !muted; soundBlocked = false; }} aria-label={muted ? 'Включить звук' : 'Выключить звук'}>
-						<Icon name={muted ? 'volumeX' : 'volume'} size={17} strokeWidth={2.6} />
+					<button class="short-back md:hidden" onclick={() => (index > 0 ? prev() : window.history.back())} aria-label="Назад">
+						<Icon name="arrowLeft" size={21} strokeWidth={2.6} />
 					</button>
-					<div
-						bind:this={volumeBar}
-						class="volume-track top-volume"
-						role="slider"
-						tabindex="0"
-						aria-label="Громкость"
-						aria-valuemin={0}
-						aria-valuemax={100}
-						aria-valuenow={muted ? 0 : Math.round(volume * 100)}
-						onpointerdown={onVolumePointerDown}
-						onpointermove={onVolumePointerMove}
-						onpointerup={onVolumePointerUp}
-						onpointercancel={onVolumePointerUp}
-					>
-						<div class="volume-fill" style="width:{muted ? 0 : volume * 100}%"></div>
-						<div class="volume-thumb" class:dragging={volumeDragging} style="left:{muted ? 0 : volume * 100}%"></div>
-					</div>
 				</div>
 				<div class="flex items-center gap-1.5">
+				<button class="top-glass" onclick={() => searchStore.show()} aria-label="Поиск" title="Поиск">
+					<Icon name="search" size={18} strokeWidth={2.6} />
+				</button>
 				<button class="top-glass" class:active={captionsOn} onclick={() => (captionsOn = !captionsOn)} aria-label="Субтитры" title="Субтитры">
 					<Icon name="captions" size={17} strokeWidth={2.6} />
 				</button>
@@ -618,15 +813,6 @@
 				</div>
 			</div>
 
-			{#if soundBlocked && muted}
-				<button
-					class="absolute bottom-[156px] left-1/2 z-20 -translate-x-1/2 rounded-[10px] bg-black/25 px-3 py-1.5 text-[11px] font-bold text-white"
-					onclick={() => { muted = false; soundBlocked = false; }}
-				>
-					Включить звук
-				</button>
-			{/if}
-
 			<div class="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-black/80 via-black/25 to-transparent"></div>
 
 			{#if activeCaption}
@@ -658,7 +844,7 @@
 				</div>
 			{/if}
 
-			<div class="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-4 text-white">
+			<div class="short-bottom-info pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-4 text-white">
 				<div class="mb-3 flex items-center gap-2.5">
 					<a href="/channel/{current.user.id}" class="pointer-events-auto"><Avatar name={current.user.name} image={current.user.image} id={current.user.id} size={34} /></a>
 					<a href="/channel/{current.user.id}" class="pointer-events-auto text-[13px] font-bold">@{current.user.name.toLowerCase().replace(/\s+/g, '')}</a>
@@ -680,7 +866,7 @@
 				</p>
 			</div>
 
-			<div class="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
+			<div class="short-progress absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
 				<div class="h-full bg-white transition-[width] duration-200" style="width:{progress}%"></div>
 			</div>
 
@@ -707,12 +893,6 @@
 							<button class="sheet-item" onclick={downloadVideo}><Icon name="download" size={20} /> <span>Скачать видео</span></button>
 							<button class="sheet-item" onclick={toggleSaved}><Icon name={saved ? 'check' : 'save'} size={20} /> <span>{saved ? 'Удалить из сохранённого' : 'Сохранить видео'}</span></button>
 							<a class="sheet-item" href="/watch/{current.id}" onclick={() => (sheet = null)}><Icon name="external" size={20} /> <span>Открыть видео</span></a>
-						{:else}
-							<button class="sheet-item" onclick={copyLink}><Icon name="link" size={20} /> <span>Копировать ссылку на звук</span></button>
-							<button class="sheet-item" onclick={downloadVideo}><Icon name="download" size={20} /> <span>Скачать аудио</span></button>
-							<button class="sheet-item" onclick={toggleSaved}><Icon name={saved ? 'check' : 'save'} size={20} /> <span>{saved ? 'Удалить из сохранённого' : 'Сохранить звук'}</span></button>
-							<button class="sheet-item" onclick={() => (sheet = 'share')}><Icon name="share" size={20} /> <span>Поделиться</span><Icon name="chevronRight" size={16} class="ml-auto" /></button>
-							<a class="sheet-item" href="/watch/{current.id}" onclick={() => (sheet = null)}><Icon name="external" size={20} /> <span>Открыть видео</span></a>
 						{/if}
 
 						<button class="mt-2 w-full rounded-[12px] bg-white/10 py-2.5 text-[12px] font-bold text-white/80 transition hover:bg-white/15" onclick={() => (sheet = null)}>Отмена</button>
@@ -721,42 +901,49 @@
 			{/if}
 		</div>
 
-		<div class="mb-8 flex shrink-0 flex-col items-center gap-5 self-end">
+		{#key current.id}
+		<div class="short-actions mb-8 flex shrink-0 flex-col items-center gap-5 self-end">
+			{#if user && !isOwn}
+				<button class="short-action short-avatar-sub md:hidden" onclick={toggleSubscribe} disabled={subscribeLoading} aria-label={subscribed ? 'Отписаться' : 'Подписаться'}>
+					<span class="avatar-wrap">
+						<Avatar name={current.user.name} image={current.user.image} id={current.user.id} size={48} />
+						<span class="avatar-plus"><ShortIcon name={subscribed ? 'check' : 'plus'} size={14} /></span>
+					</span>
+				</button>
+			{/if}
 			<button class="short-action" class:liked onclick={toggleLike} aria-label="Нравится" aria-pressed={liked}>
 				<span class="action-icon like-wrap" class:pop={likeBurst}>
-					<Icon name="heart" size={23} filled={liked} strokeWidth={2.5} />
-					{#if likeBurst}<span class="like-ring"></span>{/if}
+					<ShortIcon name="heart" size={34} active={liked} />
+					{#if likeBurst}
+						<span class="like-ring"></span>
+						<span class="like-particles" aria-hidden="true">
+							{#each [0, 1, 2, 3, 4, 5] as i (i)}
+								<span class="fly-heart" style="--i:{i}">
+									<ShortIcon name="heart" size={12} active />
+								</span>
+							{/each}
+						</span>
+					{/if}
 				</span>
 				<span class="action-count text-[11px] font-semibold">{formatCompact(likeCount)}</span>
 			</button>
 			<button class="short-action" onclick={openComments} aria-label="Комментарии">
-				<span class="action-icon"><Icon name="comment" size={23} strokeWidth={2.5} /></span>
+				<span class="action-icon"><ShortIcon name="comment" size={34} /></span>
 				<span class="action-count text-[11px] font-semibold">{formatCompact(current.commentCount)}</span>
 			</button>
+			<button class="short-action" class:save-active={saved} onclick={toggleSaved} aria-label="Сохранить" aria-pressed={saved}>
+				<span class="action-icon" class:save-beat={saved}><ShortIcon name="bookmark" size={32} active={saved} /></span>
+				<span class="action-count text-[11px] font-semibold">{saved ? 'Сохранено' : 'Сохранить'}</span>
+			</button>
 			<button class="short-action" onclick={() => openSheet('share')} aria-label="Поделиться">
-				<span class="action-icon"><Icon name="share" size={23} strokeWidth={2.5} /></span>
+				<span class="action-icon"><ShortIcon name="share" size={33} /></span>
 				<span class="action-count text-[11px] font-semibold">Поделиться</span>
 			</button>
-			<button class="short-action" class:active={reposted} onclick={() => openSheet('repost')} aria-label="Репост" aria-pressed={reposted}>
-				<span class="action-icon"><Icon name="repost" size={23} strokeWidth={2.5} /></span>
-				<span class="action-count text-[11px] font-semibold">Репост</span>
-			</button>
-			<button class="short-action" onclick={() => openSheet('sound')} aria-label="Звук">
-				<span class="action-icon sound-disc" style={current.thumbnail ? `background-image:url('${current.thumbnail}')` : ''}>
-					<span class="sound-note"><Icon name="music" size={15} strokeWidth={2.6} /></span>
-				</span>
-				<span class="action-count text-[11px] font-semibold">Звук</span>
-			</button>
 		</div>
+		{/key}
 
-		{#if commentsOpen}
-			<aside class="comments-panel flex h-[calc(100dvh-5.5rem)] max-h-[940px] w-[340px] shrink-0 flex-col rounded-[20px] bg-(--bg-elevated) p-4" transition:fly={{ x: 30, duration: 200 }}>
-				<div class="mb-3 flex items-center justify-between">
-					<h2 class="font-display text-[15px] font-extrabold">Комментарии</h2>
-					<button class="icon-btn !h-8 !w-8" onclick={() => (commentsOpen = false)} aria-label="Закрыть"><Icon name="x" size={17} /></button>
-				</div>
-
-				<div class="flex-1 space-y-5 overflow-y-auto pr-1 no-scrollbar">
+		{#snippet commentsContent()}
+			<div class="comments-list flex-1 space-y-5 overflow-y-auto pr-1 no-scrollbar">
 					{#each comments as comment (comment.id)}
 						<div class="flex gap-3">
 							<a href="/channel/{comment.user.id}" class="mt-0.5 shrink-0"><Avatar name={comment.user.name} image={comment.user.image} id={comment.user.id} size={36} /></a>
@@ -823,21 +1010,64 @@
 					{:else}
 						<p class="py-8 text-center text-[12px] text-(--text-tertiary)">Комментариев пока нет</p>
 					{/each}
-				</div>
+			</div>
 
-				{#if user}
-					<form class="mt-3 flex gap-2 border-t border-(--border) pt-3" onsubmit={(event) => { event.preventDefault(); postComment(); }}>
-						<input bind:value={commentText} class="field h-10 min-w-0 flex-1 px-3" placeholder="Добавить комментарий" />
-						<button type="submit" class="icon-btn !h-10 !w-10" aria-label="Отправить"><Icon name="send" size={18} /></button>
-					</form>
-				{:else}
-					<a href="/login" class="btn-secondary mt-3 h-10 w-full text-[12px]">Войдите, чтобы комментировать</a>
-				{/if}
+			{#if user}
+				<form class="mt-3 flex gap-2 border-t border-(--border) pt-3" onsubmit={(event) => { event.preventDefault(); postComment(); }}>
+					<input bind:value={commentText} class="field h-10 min-w-0 flex-1 px-3" placeholder="Добавить комментарий" />
+					<button type="submit" class="icon-btn !h-10 !w-10" aria-label="Отправить"><Icon name="send" size={18} /></button>
+				</form>
+			{:else}
+				<a href="/login" class="btn-secondary mt-3 h-10 w-full text-[12px]">Войдите, чтобы комментировать</a>
+			{/if}
+		{/snippet}
+
+		{#if commentsOpen}
+			<!-- Десктоп: боковая панель -->
+			<aside class="comments-panel hidden h-[calc(100dvh-5.5rem)] max-h-[940px] w-[340px] shrink-0 flex-col rounded-[20px] bg-(--bg-elevated) p-4 md:flex" transition:fly={{ x: 30, duration: 200 }}>
+				<div class="mb-3 flex items-center justify-between">
+					<h2 class="font-display text-[15px] font-extrabold">Комментарии</h2>
+					<button class="icon-btn !h-8 !w-8" onclick={closeComments} aria-label="Закрыть"><Icon name="x" size={17} /></button>
+				</div>
+				{@render commentsContent()}
+			</aside>
+
+			<!-- Телефон: нижняя шторка, видео остаётся видно сверху -->
+			<div class="comments-backdrop md:hidden" transition:fade={{ duration: 180 }} onclick={closeComments} role="presentation"></div>
+
+			<aside
+				class="comments-sheet md:hidden"
+				class:dragging={sheetDragging}
+				class:settling={sheetSettling}
+				style={sheetDrag ? `transform: translateY(${sheetDrag}px)` : ''}
+				transition:fly={{ y: 640, duration: 320, opacity: 0 }}
+				aria-label="Комментарии"
+			>
+				<div
+					class="sheet-grip"
+					onpointerdown={sheetDown}
+					onpointermove={sheetMove}
+					onpointerup={sheetUp}
+					onpointercancel={sheetUp}
+					role="presentation"
+				>
+					<span class="grip-bar"></span>
+					<div class="flex items-center justify-between px-4 pb-2">
+						<h2 class="font-display text-[15px] font-extrabold">
+							Комментарии
+							<span class="ml-1 text-[12px] font-bold text-(--text-tertiary)">{comments.length}</span>
+						</h2>
+						<button class="icon-btn !h-8 !w-8" onclick={closeComments} aria-label="Закрыть"><Icon name="x" size={17} /></button>
+					</div>
+				</div>
+				<div class="flex min-h-0 flex-1 flex-col px-4 pb-[max(12px,env(safe-area-inset-bottom))]">
+					{@render commentsContent()}
+				</div>
 			</aside>
 		{/if}
 
 		<button
-			class="fixed right-4 top-1/2 z-30 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-(--bg-elevated) text-(--text-secondary) shadow-lg transition hover:scale-110 hover:text-(--text) disabled:opacity-30"
+			class="fixed right-4 top-1/2 z-30 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-(--bg-elevated) text-(--text-secondary) shadow-lg transition hover:scale-110 hover:text-(--text) disabled:opacity-30 md:flex"
 			onclick={next}
 			disabled={index >= visibleShorts.length - 1}
 			aria-label="Следующий Shorts"
@@ -860,6 +1090,91 @@
 		border-radius: 20px;
 		box-shadow: 0 30px 90px -30px rgb(0 0 0 / 0.95), 0 0 0 1px rgb(255 255 255 / 0.04);
 	}
+
+	.short-video {
+		position: relative;
+		z-index: 1;
+		object-fit: cover;
+	}
+
+	.short-video.landscape {
+		object-fit: contain;
+		animation: landscape-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	@keyframes landscape-in {
+		from { opacity: 0; transform: scale(1.05); }
+		to { opacity: 1; transform: scale(1); }
+	}
+
+	@media (min-width: 768px) {
+		.short-video {
+			object-fit: contain;
+		}
+
+		/* Горизонтальный ролик раскрывается на весь экран, а не в узкой рамке шортса. */
+		.short-frame.landscape-frame {
+			aspect-ratio: 16 / 9;
+			height: auto;
+			width: min(calc(100vw - 116px), calc((100dvh - 5.5rem) * 16 / 9));
+			max-height: calc(100dvh - 5.5rem);
+		}
+	}
+
+	.short-backdrop {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		background: #000;
+	}
+
+	.short-backdrop img {
+		height: 100%;
+		width: 100%;
+		object-fit: cover;
+		transform: scale(1.25);
+		filter: blur(34px) brightness(0.5) saturate(0.9);
+	}
+
+	.short-backdrop-shade {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(180deg, rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.1) 45%, rgb(0 0 0 / 0.65));
+	}
+
+	.short-outgoing {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		background: #000;
+	}
+
+	.short-outgoing img {
+		height: 100%;
+		width: 100%;
+		object-fit: cover;
+	}
+
+	.short-neighbor {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		background: #000;
+		will-change: transform;
+	}
+
+	.short-neighbor img,
+	.short-neighbor video {
+		height: 100%;
+		width: 100%;
+		object-fit: cover;
+	}
+
+	.short-neighbor-shade {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(180deg, rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.55));
+	}
 	.top-glass {
 		display: inline-flex;
 		height: 30px;
@@ -875,44 +1190,6 @@
 	}
 	.top-glass:hover { transform: scale(1.1); color: #fff; }
 	.top-glass.active { color: #fff; }
-	.volume-track {
-		position: relative;
-		width: 104px;
-		height: 22px;
-		display: flex;
-		align-items: center;
-		cursor: pointer;
-		touch-action: none;
-	}
-	.volume-track::before {
-		content: '';
-		position: absolute;
-		inset-inline: 0;
-		height: 5px;
-		border-radius: 999px;
-		background: rgb(255 255 255 / 0.3);
-	}
-	.volume-fill {
-		position: absolute;
-		left: 0;
-		height: 5px;
-		border-radius: 999px;
-		background: linear-gradient(90deg, rgb(255 255 255 / 0.75), #fff);
-		box-shadow: 0 0 12px rgb(255 255 255 / 0.4);
-		pointer-events: none;
-	}
-	.volume-thumb {
-		position: absolute;
-		height: 15px;
-		width: 15px;
-		border-radius: 999px;
-		background: #fff;
-		box-shadow: 0 1px 8px rgb(0 0 0 / 0.9);
-		transform: translateX(-50%);
-		pointer-events: none;
-		transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
-	}
-	.volume-thumb.dragging { transform: translateX(-50%) scale(1.35); box-shadow: 0 2px 14px rgb(0 0 0 / 0.9), 0 0 0 6px rgb(255 255 255 / 0.14); }
 	.short-menu { font-size: 12px; }
 	.short-menu-item {
 		display: flex;
@@ -948,9 +1225,24 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 5px;
-		color: var(--text);
+		color: #ffffff;
 		transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 	}
+	.short-actions > .short-action {
+		animation: rail-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+	}
+	.short-actions > .short-action:nth-child(1) { animation-delay: 0.02s; }
+	.short-actions > .short-action:nth-child(2) { animation-delay: 0.05s; }
+	.short-actions > .short-action:nth-child(3) { animation-delay: 0.08s; }
+	.short-actions > .short-action:nth-child(4) { animation-delay: 0.11s; }
+	.short-actions > .short-action:nth-child(5) { animation-delay: 0.14s; }
+	.short-actions > .short-action:nth-child(6) { animation-delay: 0.17s; }
+
+	@keyframes rail-in {
+		from { opacity: 0; transform: translateX(22px) scale(0.82); }
+		to { opacity: 1; transform: translateX(0) scale(1); }
+	}
+
 	.short-action > :first-child,
 	.action-icon {
 		position: relative;
@@ -960,41 +1252,85 @@
 		align-items: center;
 		justify-content: center;
 		border-radius: 999px;
-		background: rgb(18 18 18 / 0.55);
-		box-shadow: 0 8px 22px -10px rgb(0 0 0 / 0.9), inset 0 1px 0 rgb(255 255 255 / 0.06);
-		transition: background-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
+		background: transparent;
+		filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.9));
+		transition: color 0.25s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s ease;
 	}
 	.short-action:hover { transform: translateY(-2px) scale(1.06); }
 	.short-action:hover > :first-child,
-	.short-action:hover .action-icon { background: rgb(255 255 255 / 0.14); box-shadow: 0 10px 26px -10px rgb(0 0 0 / 0.95), 0 0 20px -12px rgb(255 255 255 / 0.5); }
-	.short-action.liked .action-icon { color: #fff; background: rgb(255 255 255 / 0.16); }
-	.short-action.active .action-icon { background: #ededed; color: #050505; }
-	.action-count { text-shadow: 0 1px 6px rgb(0 0 0 / 0.9); }
-	.sound-disc {
-		background-color: #222;
-		background-size: cover;
-		background-position: center;
-		animation: disc-spin 5s linear infinite;
+	.short-action:hover .action-icon { filter: drop-shadow(0 5px 12px rgb(0 0 0 / 0.95)); }
+
+	.short-action:active .action-icon {
+		transform: scale(0.9);
+		transition-duration: 0.08s;
 	}
-	.sound-note {
-		display: inline-flex;
-		height: 22px;
-		width: 22px;
-		align-items: center;
-		justify-content: center;
-		border-radius: 999px;
-		background: rgb(0 0 0 / 0.65);
-		color: #fff;
+
+	.short-action.liked .action-icon {
+		color: #fe2c55;
 	}
-	@keyframes disc-spin { to { transform: rotate(360deg); } }
+	.short-action.save-active .action-icon {
+		color: #ffd229;
+	}
+
+	@keyframes save-beat {
+		0% { transform: scale(1); }
+		25% { transform: scale(1.28); }
+		45% { transform: scale(0.92); }
+		65% { transform: scale(1.16); }
+		100% { transform: scale(1); }
+	}
+
+	.save-beat {
+		animation: save-beat 0.72s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.action-count {
+		font-size: 11px;
+		font-weight: 700;
+		text-shadow: 0 2px 7px rgb(0 0 0 / 0.95);
+	}
 	.like-wrap.pop { animation: like-pop 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
 	.like-ring {
 		position: absolute;
-		inset: -6px;
+		inset: -4px;
 		border-radius: 999px;
-		border: 2px solid rgb(255 255 255 / 0.8);
-		animation: like-ring 0.6s ease-out forwards;
+		border: 2px solid rgb(255 255 255 / 0.85);
+		animation: like-ring 0.65s ease-out forwards;
 		pointer-events: none;
+	}
+
+	.like-particles {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+	}
+
+	.fly-heart {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		color: #fe2c55;
+		opacity: 0;
+		filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6));
+		animation: fly-heart 0.85s cubic-bezier(0.22, 0.9, 0.32, 1) forwards;
+		animation-delay: calc(var(--i) * 20ms);
+	}
+
+	.fly-heart:nth-child(1) { --tx: -34px; --ty: -52px; --rot: -34deg; }
+	.fly-heart:nth-child(2) { --tx: -14px; --ty: -68px; --rot: -12deg; }
+	.fly-heart:nth-child(3) { --tx: 10px; --ty: -62px; --rot: 14deg; }
+	.fly-heart:nth-child(4) { --tx: 32px; --ty: -46px; --rot: 32deg; }
+	.fly-heart:nth-child(5) { --tx: -26px; --ty: -32px; --rot: -20deg; }
+	.fly-heart:nth-child(6) { --tx: 24px; --ty: -26px; --rot: 22deg; }
+
+	@keyframes fly-heart {
+		0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+		18% { opacity: 1; }
+		100% {
+			opacity: 0;
+			transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(1.15)
+				rotate(var(--rot));
+		}
 	}
 	@keyframes like-pop {
 		0% { transform: scale(1); }
@@ -1036,9 +1372,201 @@
 	}
 	.comment-action:hover { background: rgb(255 255 255 / 0.07); color: var(--text); }
 	.comment-action.active { color: var(--text); }
-	@media (max-width: 640px) {
-		.short-action > :first-child, .action-icon { height: 40px; width: 40px; }
-		.short-action { gap: 2px; }
-		.short-action span { font-size: 10px; }
+
+	.comments-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+		background: rgb(0 0 0 / 0.5);
 	}
+
+	.comments-sheet {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 70;
+		display: flex;
+		flex-direction: column;
+		height: min(66dvh, 620px);
+		border-radius: 22px 22px 0 0;
+		border-top: 1px solid var(--border);
+		background: var(--bg-elevated);
+		box-shadow: 0 -20px 60px -24px rgb(0 0 0 / 0.85);
+		overflow: hidden;
+		will-change: transform;
+	}
+
+	.comments-sheet.settling {
+		transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.sheet-grip {
+		flex-shrink: 0;
+		padding-top: 9px;
+		touch-action: none;
+		cursor: grab;
+	}
+
+	.sheet-grip:active { cursor: grabbing; }
+
+	.grip-bar {
+		display: block;
+		margin: 0 auto 8px;
+		height: 4px;
+		width: 40px;
+		border-radius: 999px;
+		background: var(--text-tertiary);
+		opacity: 0.45;
+	}
+
+	.comments-list {
+		min-height: 0;
+		overscroll-behavior: contain;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	/* Стиль с бóльшей специфичностью, чем md:hidden, поэтому выключаем
+	   нижнюю шторку и фон явно — на ПК комментарии только справа. */
+	@media (min-width: 768px) {
+		.comments-sheet,
+		.comments-backdrop {
+			display: none;
+		}
+	}
+
+	.avatar-wrap {
+		position: relative;
+		display: inline-flex;
+		border-radius: 999px;
+		box-shadow:
+			0 0 0 1.5px rgb(255 255 255 / 0.92),
+			0 6px 16px -8px rgb(0 0 0 / 0.95);
+	}
+
+	.avatar-plus {
+		position: absolute;
+		right: -5px;
+		bottom: -5px;
+		display: flex;
+		height: 22px;
+		width: 22px;
+		align-items: center;
+		justify-content: center;
+		border: 2px solid #000;
+		border-radius: 999px;
+		background: radial-gradient(circle at 35% 25%, #ff6b85, #fe2c55 55%, #c8103a);
+		color: #fff;
+		box-shadow: 0 3px 9px -2px rgb(0 0 0 / 0.9), inset 0 1px 1px rgb(255 255 255 / 0.45);
+		transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.short-avatar-sub:active .avatar-plus { transform: scale(0.86); }
+
+	.short-avatar-sub { margin-bottom: 2px; }
+
+	@media (max-width: 640px) {
+		.short-action { gap: 5px; }
+		.short-action span { font-size: 11px; }
+	}
+
+	/* Телефон: видео без отступов и скруглений, ровно до нижней панели. */
+	@media (max-width: 767px) {
+		.short-frame {
+			aspect-ratio: auto;
+			height: 100%;
+			width: 100%;
+			max-height: none;
+			border-radius: 0;
+			box-shadow: none;
+		}
+
+		.short-frame {
+			touch-action: none;
+		}
+
+		/* Телефон: горизонтальный ролик занимает весь экран без чёрных полей. */
+		.short-video.landscape {
+			object-fit: cover;
+			object-position: center;
+		}
+
+		.short-backdrop-shade {
+			background: linear-gradient(180deg, rgb(0 0 0 / 0.3), transparent 35%, rgb(0 0 0 / 0.6));
+		}
+
+		.short-frame,
+		.short-actions {
+			transform: translate3d(0, var(--short-drag, 0px), 0);
+			will-change: transform;
+		}
+
+		.short-settling .short-frame,
+		.short-settling .short-actions {
+			transition: transform 0.3s cubic-bezier(0.22, 1.05, 0.3, 1);
+		}
+
+		.short-back {
+			display: inline-flex;
+			height: 34px;
+			width: 34px;
+			align-items: center;
+			justify-content: center;
+			border-radius: 999px;
+			color: #fff;
+			filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.85));
+		}
+
+		.top-glass {
+			background: transparent;
+			box-shadow: none;
+			backdrop-filter: none;
+			filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.85));
+		}
+
+		.short-actions {
+			position: absolute;
+			right: 6px;
+			bottom: 104px;
+			z-index: 30;
+			margin: 0;
+			gap: 12px;
+		}
+
+		.short-action > :first-child,
+		.action-icon,
+		.short-action:hover > :first-child,
+		.short-action:hover .action-icon,
+		.short-action.liked .action-icon,
+		.short-action.active .action-icon {
+			background: transparent;
+			box-shadow: none;
+			filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.9));
+		}
+
+		.short-action.liked .action-icon {
+			color: #fe2c55;
+		}
+
+		.short-action.save-active .action-icon {
+			color: #ffd229;
+		}
+
+		.action-count { font-size: 10px; }
+		.bottom-subscribe { display: none; }
+
+		/* Видео заканчивается перед нижней панелью — служебные элементы внутри кадра. */
+		.short-progress { bottom: 0; }
+		.short-bottom-info { bottom: 0; padding-bottom: 12px; }
+		.short-actions { bottom: 14px; }
+
+		.short-description {
+			background: transparent;
+			backdrop-filter: none;
+			box-shadow: none;
+			padding: 0;
+		}
+
+	}
+
 </style>

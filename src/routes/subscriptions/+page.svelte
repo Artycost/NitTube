@@ -7,6 +7,7 @@
 
 	let { data }: { data: PageData } = $props();
 	const feedLoading = $derived(navigating.to !== null);
+	const videos = $derived(data.videos ?? []);
 </script>
 
 <svelte:head>
@@ -22,9 +23,9 @@
 				<VideoCardSkeleton />
 			{/each}
 		</div>
-	{:else if data.videos.length > 0}
+	{:else if videos.length > 0}
 		<div class="grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-			{#each data.videos as video (video.id)}
+			{#each videos as video (video.id)}
 				<VideoCard {video} />
 			{/each}
 		</div>

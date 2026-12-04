@@ -133,7 +133,7 @@
 		<div class="grid grid-cols-1 gap-x-6 gap-y-8 xl:grid-cols-[minmax(0,1fr)_402px]">
 			<div class="min-w-0">
 				<div class="overflow-hidden rounded-xl bg-black">
-					<VideoPlayer src={data.live.hlsUrl} videoId={data.live.id} live edgeToEdge />
+					<VideoPlayer src={data.live.hlsUrl} videoId={data.live.id} title={data.live.title} live edgeToEdge />
 				</div>
 
 				<h1 class="font-display mt-4 text-[20px] leading-tight font-extrabold tracking-[-0.02em] sm:text-[22px]">
@@ -189,10 +189,10 @@
 		</div>
 	</div>
 {:else}
-<div class="mx-auto w-full max-w-[1800px] px-2 py-2 sm:px-4 sm:py-3">
+<div class="mx-auto w-full max-w-[1800px] sm:px-4 sm:py-3">
 	<div class={theater ? '' : 'grid grid-cols-1 gap-x-5 gap-y-8 xl:grid-cols-[minmax(0,1fr)_380px]'}>
 		<div class="relative min-w-0">
-			<div class="relative overflow-hidden rounded-xl bg-black">
+			<div class="relative overflow-hidden bg-black sm:rounded-xl">
 				{#if video.copyrightStatus === 'claimed'}
 					<div class="flex aspect-video flex-col items-center justify-center gap-3 px-6 text-center text-white">
 						<span class="flex h-14 w-14 items-center justify-center rounded-[16px] bg-white/10"><Icon name="lock" size={28} /></span>
@@ -204,6 +204,7 @@
 						src={video.videoUrl}
 						poster={video.thumbnail}
 						videoId={video.id}
+						title={video.title}
 						initialProgress={data.progress}
 						quality={video.quality}
 						canEdit={data.isOwner}
@@ -328,6 +329,7 @@
 				videoOwnerId={video.userId}
 				comments={data.comments}
 				count={video.commentCount}
+				enabled={data.commentsEnabled}
 			/>
 			</div>
 		</div>

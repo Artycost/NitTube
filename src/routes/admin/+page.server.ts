@@ -9,6 +9,8 @@ import {
 	commentReports,
 	comments,
 	copyrightClaims,
+	notificationReads,
+	notifications,
 	siteVisits,
 	streams,
 	user,
@@ -19,6 +21,7 @@ import {
 import { isAdmin } from '#lib/server/admin';
 import { upholdClaim } from '#lib/server/copyright';
 import { publicToPath, subtitlePath } from '#lib/server/files';
+import { createNotification } from '#lib/server/notifications';
 
 function guard(locals: App.Locals) {
 	if (!locals.user || !isAdmin(locals.user.email)) throw error(403, 'Доступ запрещён');
@@ -181,6 +184,31 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.orderBy(desc(adminActions.createdAt))
 		.limit(100);
 
+	const sentNotifications = await db
+		.select({
+			id: notifications.id,
+			kind: notifications.kind,
+			title: notifications.title,
+			body: notifications.body,
+			href: notifications.href,
+			userId: notifications.userId,
+			createdAt: notifications.createdAt,
+			recipient: user.name
+		})
+		.from(notifications)
+		.leftJoin(user, eq(notifications.userId, user.id))
+		.orderBy(desc(notifications.createdAt))
+		.limit(100);
+
+	const readRows = await db
+		.select({
+			notificationId: notificationReads.notificationId,
+			count: sql<number>`count(*)`
+		})
+		.from(notificationReads)
+		.groupBy(notificationReads.notificationId);
+	const readCounts = new Map(readRows.map((row) => [row.notificationId, Number(row.count)]));
+
 	return {
 		stats: {
 			visits: Number(visits?.count ?? 0),
@@ -205,7 +233,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 		content: content.map((v) => ({ ...v, publishedAt: v.publishedAt.toISOString() })),
 		reports: reports.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
 		commentReports: commentReportsList.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-		activity: logRows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() }))
+		activity: logRows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })),
+		sentNotifications: sentNotifications.map((n) => ({
+			...n,
+			createdAt: n.createdAt.toISOString(),
+			readCount: readCounts.get(n.id) ?? 0
+		}))
 	};
 };
 
@@ -221,6 +254,14 @@ export const actions: Actions = {
 			.update(user)
 			.set({ bannedUntil: new Date(Date.now() + days * 86_400_000), banReason: reason })
 			.where(eq(user.id, id));
+		await createNotification({
+			createdBy: locals.user!.id,
+			userId: id,
+			kind: 'system',
+			title: 'Аккаунт заморожен',
+			body: `Загрузка видео ограничена на ${days} дн. Причина: ${reason}`,
+			href: '/settings'
+		});
 		await log(locals.user!.id, 'freeze', id, `${days} дн. · ${reason}`);
 		return { ok: true, message: 'Пользователь заморожен' };
 	},
@@ -229,6 +270,14 @@ export const actions: Actions = {
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!id) return fail(400, { message: 'Не выбран пользователь' });
 		await db.update(user).set({ bannedUntil: null, banReason: null }).where(eq(user.id, id));
+		await createNotification({
+			createdBy: locals.user!.id,
+			userId: id,
+			kind: 'system',
+			title: 'Доступ восстановлен',
+			body: 'Ограничение на загрузку видео снято. Приятной работы на платформе!',
+			href: '/upload'
+		});
 		await log(locals.user!.id, 'unfreeze', id, 'Доступ восстановлен');
 		return { ok: true, message: 'Пользователь разморожен' };
 	},
@@ -254,7 +303,22 @@ export const actions: Actions = {
 		guard(locals);
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!id) return fail(400, { message: 'Не выбрано видео' });
+		const [video] = await db
+			.select({ title: videos.title, userId: videos.userId })
+			.from(videos)
+			.where(eq(videos.id, id))
+			.limit(1);
 		await db.update(videos).set({ visibility: 'private' }).where(eq(videos.id, id));
+		if (video) {
+			await createNotification({
+				createdBy: locals.user!.id,
+				userId: video.userId,
+				kind: 'system',
+				title: 'Видео скрыто модератором',
+				body: `Видео «${video.title}» скрыто из ленты. Проверьте правила сообщества.`,
+				href: `/watch/${id}`
+			});
+		}
 		await log(locals.user!.id, 'hide_video', id, 'Видео скрыто из ленты');
 		return { ok: true, message: 'Видео скрыто' };
 	},
@@ -272,7 +336,22 @@ export const actions: Actions = {
 		const id = String(form.get('id') ?? '');
 		const reason = String(form.get('reason') ?? '').trim().slice(0, 200) || 'Нарушение авторских прав';
 		if (!id) return fail(400, { message: 'Не выбрано видео' });
+		const [video] = await db
+			.select({ title: videos.title, userId: videos.userId })
+			.from(videos)
+			.where(eq(videos.id, id))
+			.limit(1);
 		await db.update(videos).set({ copyrightStatus: 'claimed' }).where(eq(videos.id, id));
+		if (video) {
+			await createNotification({
+				createdBy: locals.user!.id,
+				userId: video.userId,
+				kind: 'system',
+				title: 'Ограничение по авторским правам',
+				body: `Видео «${video.title}» заблокировано. Причина: ${reason}`,
+				href: `/watch/${id}`
+			});
+		}
 		await log(locals.user!.id, 'claim_video', id, reason);
 		return { ok: true, message: 'Видео заблокировано по авторским правам' };
 	},
@@ -289,7 +368,7 @@ export const actions: Actions = {
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!id) return fail(400, { message: 'Не выбрано видео' });
 		const [video] = await db
-			.select({ videoUrl: videos.videoUrl, thumbnail: videos.thumbnail })
+			.select({ videoUrl: videos.videoUrl, thumbnail: videos.thumbnail, title: videos.title, userId: videos.userId })
 			.from(videos)
 			.where(eq(videos.id, id))
 			.limit(1);
@@ -304,6 +383,14 @@ export const actions: Actions = {
 			} catch {}
 		}
 		await db.delete(videos).where(eq(videos.id, id));
+		await createNotification({
+			createdBy: locals.user!.id,
+			userId: video.userId,
+			kind: 'system',
+			title: 'Видео удалено',
+			body: `Видео «${video.title}» удалено модератором за нарушение правил.`,
+			href: '/studio/analytics?tab=content'
+		});
 		await log(locals.user!.id, 'delete_video', id, 'Видео и файлы удалены');
 		return { ok: true, message: 'Видео удалено' };
 	},
@@ -319,7 +406,22 @@ export const actions: Actions = {
 			.set({ status: 'resolved' })
 			.where(eq(videoReports.id, id));
 		if (hide && videoId) {
+			const [video] = await db
+				.select({ title: videos.title, userId: videos.userId })
+				.from(videos)
+				.where(eq(videos.id, videoId))
+				.limit(1);
 			await db.update(videos).set({ visibility: 'private' }).where(eq(videos.id, videoId));
+			if (video) {
+				await createNotification({
+					createdBy: locals.user!.id,
+					userId: video.userId,
+					kind: 'system',
+					title: 'Видео скрыто после жалобы',
+					body: `Видео «${video.title}» скрыто из ленты по результатам проверки жалобы.`,
+					href: `/watch/${videoId}`
+				});
+			}
 		}
 		await log(locals.user!.id, 'resolve_report', id, hide ? 'Жалоба принята, видео скрыто' : 'Жалоба принята');
 		return { ok: true, message: 'Жалоба обработана' };
@@ -338,8 +440,24 @@ export const actions: Actions = {
 		const id = String(form.get('id') ?? '');
 		const commentId = String(form.get('commentId') ?? '');
 		if (!commentId) return fail(400, { message: 'Комментарий не найден' });
+		const [comment] = await db
+			.select({ userId: comments.userId, content: comments.content, videoId: comments.videoId })
+			.from(comments)
+			.where(eq(comments.id, commentId))
+			.limit(1);
 		await db.delete(comments).where(eq(comments.id, commentId));
 		if (id) await db.delete(commentReports).where(eq(commentReports.id, id));
+		if (comment) {
+			const preview = comment.content.length > 120 ? `${comment.content.slice(0, 120)}…` : comment.content;
+			await createNotification({
+				createdBy: locals.user!.id,
+				userId: comment.userId,
+				kind: 'system',
+				title: 'Комментарий удалён',
+				body: `Ваш комментарий «${preview}» удалён модератором.`,
+				href: `/watch/${comment.videoId}`
+			});
+		}
 		await log(locals.user!.id, 'delete_comment', commentId, 'Комментарий удалён модератором');
 		return { ok: true, message: 'Комментарий удалён' };
 	},
@@ -347,7 +465,24 @@ export const actions: Actions = {
 		guard(locals);
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!id) return fail(400, { message: 'Не выбрана жалоба' });
-		await upholdClaim(id);
+		const claim = await upholdClaim(id);
+		if (claim) {
+			const [video] = await db
+				.select({ title: videos.title, userId: videos.userId })
+				.from(videos)
+				.where(eq(videos.id, claim.videoId))
+				.limit(1);
+			if (video) {
+				await createNotification({
+					createdBy: locals.user!.id,
+					userId: video.userId,
+					kind: 'system',
+					title: 'Жалоба на авторские права удовлетворена',
+					body: `Видео «${video.title}» заблокировано. Причина: ${claim.reason || 'нарушение авторских прав'}`,
+					href: `/watch/${claim.videoId}`
+				});
+			}
+		}
 		await log(locals.user!.id, 'uphold_claim', id, 'Жалоба удовлетворена');
 		return { ok: true, message: 'Жалоба удовлетворена' };
 	},
@@ -361,6 +496,54 @@ export const actions: Actions = {
 			.where(and(eq(copyrightClaims.id, id)));
 		await log(locals.user!.id, 'reject_claim', id, 'Жалоба отклонена');
 		return { ok: true };
+	},
+	sendNotification: async ({ request, locals }) => {
+		guard(locals);
+		const form = await request.formData();
+		const audience = form.get('audience') === 'user' ? 'user' : 'all';
+		const userId = audience === 'user' ? String(form.get('userId') ?? '') : null;
+		const kind = audience === 'user' ? 'message' : 'system';
+		const title = String(form.get('title') ?? '').trim().slice(0, 120);
+		const body = String(form.get('body') ?? '').trim().slice(0, 2000);
+		let href = String(form.get('href') ?? '').trim().slice(0, 300);
+
+		if (!title || !body) return fail(400, { message: 'Заполните заголовок и текст сообщения' });
+		if (audience === 'user') {
+			if (!userId) return fail(400, { message: 'Выберите получателя' });
+			const [recipient] = await db.select({ id: user.id }).from(user).where(eq(user.id, userId)).limit(1);
+			if (!recipient) return fail(404, { message: 'Пользователь не найден' });
+		}
+		if (href && !href.startsWith('/')) href = `/${href}`;
+
+		await createNotification({
+			createdBy: locals.user!.id,
+			userId,
+			kind,
+			title,
+			body,
+			href: href || null
+		});
+		await log(
+			locals.user!.id,
+			'send_notification',
+			userId,
+			`${kind} · ${audience === 'all' ? 'все пользователи' : 'адресное сообщение'}`
+		);
+		return {
+			ok: true,
+			message:
+				audience === 'all'
+					? 'Уведомление отправлено всем пользователям'
+					: 'Сообщение отправлено пользователю'
+		};
+	},
+	deleteNotification: async ({ request, locals }) => {
+		guard(locals);
+		const id = String((await request.formData()).get('id') ?? '');
+		if (!id) return fail(400, { message: 'Уведомление не найдено' });
+		await db.delete(notifications).where(eq(notifications.id, id));
+		await log(locals.user!.id, 'delete_notification', id, 'Уведомление удалено');
+		return { ok: true, message: 'Уведомление удалено' };
 	},
 	clearLog: async ({ locals }) => {
 		guard(locals);

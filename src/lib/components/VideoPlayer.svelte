@@ -1,14 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { fly, scale } from 'svelte/transition';
 	import { clickOutside } from '#lib/actions/clickOutside';
 	import { clamp, formatDuration } from '#lib/utils/format';
 	import Icon from './Icon.svelte';
+	import { miniPlayer } from '#lib/stores/miniPlayer.svelte';
 
 	let {
 		src,
 		poster,
 		videoId,
+		title = '',
 		initialProgress = 0,
 		quality = '',
 		live = false,
@@ -19,6 +22,7 @@
 		src: string;
 		poster?: string | null;
 		videoId: string;
+		title?: string;
 		initialProgress?: number;
 		quality?: string | null;
 		live?: boolean;
@@ -46,13 +50,27 @@
 	let ended = $state(false);
 	let error = $state(false);
 	let currentTime = $state(0);
+	// Отдельное «сглаженное» время только для полосы прогресса:
+	// оно обновляется каждый кадр, поэтому полоска едет без рывков.
+	let displayTime = $state(0);
 	let duration = $state(0);
 	let buffered = $state(0);
+	let videoQualityHeight = $state(0);
+	let timeRaf: number | null = null;
 	let volume = $state(1);
 	let muted = $state(false);
 	let autoMuted = $state(false);
 	let rate = $state(1);
 	let fullscreen = $state(false);
+	let rotated = $state(false);
+	let autoRotatedFor = '';
+	let pullY = $state(0);
+	let pullSettling = $state(false);
+	let pullStartY = 0;
+	let pullStartX = 0;
+	let pullDragging = false;
+
+	const isPhone = () => typeof window !== 'undefined' && window.innerWidth < 768;
 	let controlsVisible = $state(true);
 	let settingsOpen = $state(false);
 	let settingsView = $state<'main' | 'speed' | 'quality' | 'subtitles'>('main');
@@ -311,7 +329,16 @@
 		};
 	});
 
-	const playedPercent = $derived(duration > 0 ? (currentTime / duration) * 100 : 0);
+	const playedPercent = $derived(duration > 0 ? (displayTime / duration) * 100 : 0);
+	const selectedQuality = $derived(
+		availableQualities.find((item) => item.url === selectedQualityUrl)
+	);
+	const isHd = $derived((selectedQuality?.qualityHeight ?? videoQualityHeight) >= 720);
+
+	$effect(() => {
+		// На телефоне звук из плеера убран — громкостью управляет устройство.
+		if (isPhone()) muted = true;
+	});
 
 	$effect(() => {
 		const stored = localStorage.getItem('vuetube:volume');
@@ -332,8 +359,10 @@
 		error = false;
 		waiting = true;
 		currentTime = 0;
+		displayTime = 0;
 		duration = 0;
 		buffered = 0;
+		videoQualityHeight = 0;
 	});
 
 	$effect(() => {
@@ -456,6 +485,7 @@
 		return () => {
 			clearInterval(sleepTimer);
 			clearTimeout(previewTimer);
+			stopTimeLoop();
 			window.removeEventListener('pointermove', onSeekWindowMove);
 			window.removeEventListener('pointerup', onSeekWindowUp);
 			window.removeEventListener('pointercancel', onSeekWindowUp);
@@ -467,6 +497,7 @@
 	$effect(() => {
 		const onChange = () => {
 			fullscreen = document.fullscreenElement === container;
+			if (!fullscreen) rotated = false;
 		};
 		document.addEventListener('fullscreenchange', onChange);
 		return () => document.removeEventListener('fullscreenchange', onChange);
@@ -486,9 +517,38 @@
 		}
 	}
 
+	function stopTimeLoop() {
+		if (timeRaf !== null) {
+			cancelAnimationFrame(timeRaf);
+			timeRaf = null;
+		}
+	}
+
+	function tickDisplayTime() {
+		if (!videoEl) {
+			timeRaf = null;
+			return;
+		}
+		displayTime = videoEl.currentTime;
+		if (!videoEl.paused && !videoEl.ended) {
+			timeRaf = requestAnimationFrame(tickDisplayTime);
+		} else {
+			timeRaf = null;
+		}
+	}
+
+	function startTimeLoop() {
+		if (timeRaf !== null) return;
+		timeRaf = requestAnimationFrame(tickDisplayTime);
+	}
+
 	async function onCanPlay() {
 		waiting = false;
-		if (videoEl && Number.isFinite(videoEl.duration)) duration = videoEl.duration;
+		if (videoEl) {
+			if (Number.isFinite(videoEl.duration)) duration = videoEl.duration;
+			// Метаданные могли загрузиться до гидратации — дублируем определение качества здесь.
+			videoQualityHeight = Math.min(videoEl.videoWidth || 0, videoEl.videoHeight || 0);
+		}
 		if (started || !videoEl) return;
 		started = true;
 		try {
@@ -522,16 +582,33 @@
 	function onLoadedMetadata() {
 		if (!videoEl) return;
 		duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+		// «HD» — это короткая сторона кадра (как в качестве видео), а не высота:
+		// так вертикальные ролики не получают бейдж только из-за большой высоты.
+		videoQualityHeight = Math.min(videoEl.videoWidth || 0, videoEl.videoHeight || 0);
 		if (!resumed && initialProgress > 3 && initialProgress < duration - 5) {
 			videoEl.currentTime = initialProgress;
 		}
 		resumed = true;
+		displayTime = videoEl.currentTime;
+		// Телефон держим vertically, а ролик горизонтальный — сразу разворачиваем его
+		// в альбомный полный экран. Это адаптация только для мобильных.
+		if (
+			isPhone() &&
+			window.innerWidth < window.innerHeight &&
+			videoEl.videoWidth > videoEl.videoHeight &&
+			autoRotatedFor !== src
+		) {
+			autoRotatedFor = src;
+			rotated = true;
+		}
 	}
 
 	function onTimeUpdate() {
 		if (!videoEl) return;
 		currentTime = videoEl.currentTime;
+		displayTime = videoEl.currentTime;
 		playing = !videoEl.paused;
+		if (playing) startTimeLoop();
 		waiting = false;
 		if (duration <= 0 && Number.isFinite(videoEl.duration)) duration = videoEl.duration;
 		if (videoEl.buffered.length > 0 && duration > 0) {
@@ -560,6 +637,7 @@
 		const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
 		videoEl.currentTime = ratio * duration;
 		currentTime = videoEl.currentTime;
+		displayTime = videoEl.currentTime;
 	}
 
 	function onSeekWindowMove(event: PointerEvent) {
@@ -610,19 +688,88 @@
 		if (!muted && volume === 0) volume = 0.6;
 	}
 
-	function lowerVolume() {
-		volume = Math.max(0, Math.round((volume - 0.2) * 10) / 10);
-		muted = volume === 0;
-		autoMuted = muted;
-		localStorage.setItem('vuetube:volume', String(volume));
+	function toggleSubtitles() {
+		subtitles = !subtitles;
+		localStorage.setItem(`vuetube:subtitles:${videoId}`, subtitles ? 'on' : 'off');
+	}
+
+	function minimizeToHome() {
+		if (!videoEl || live) return;
+		miniPlayer.open({
+			id: videoId,
+			src: selectedQualityUrl || src,
+			poster: poster ?? null,
+			title,
+			time: videoEl.currentTime,
+			muted: videoEl.muted
+		});
+		videoEl.pause();
+		rotated = false;
+		pullY = 0;
+		goto('/');
+	}
+
+	function onPlayerTouchStart(event: TouchEvent) {
+		if (!isPhone() || rotated || live || event.touches.length !== 1) return;
+		const target = event.target as HTMLElement | null;
+		if (target?.closest('button, input, .control-dock, .subtitle-overlay, .short-menu')) return;
+		const touch = event.touches[0];
+		pullStartY = touch.clientY;
+		pullStartX = touch.clientX;
+		pullDragging = true;
+		pullSettling = false;
+	}
+
+	function onPlayerTouchMove(event: TouchEvent) {
+		if (!pullDragging) return;
+		const touch = event.touches[0];
+		if (!touch) return;
+		const dy = touch.clientY - pullStartY;
+		const dx = touch.clientX - pullStartX;
+		if (Math.abs(dx) > 20 && Math.abs(dx) > Math.abs(dy)) {
+			pullDragging = false;
+			pullY = 0;
+			return;
+		}
+		pullY = dy > 0 ? dy * 0.7 : Math.max(dy * 0.15, -30);
+		if (pullY > 3) event.preventDefault();
+	}
+
+	function onPlayerTouchEnd() {
+		if (!pullDragging) return;
+		pullDragging = false;
+		if (pullY > 110) {
+			minimizeToHome();
+			return;
+		}
+		pullSettling = true;
+		pullY = 0;
+		setTimeout(() => (pullSettling = false), 300);
 	}
 
 	async function toggleFullscreen() {
 		try {
-			if (document.fullscreenElement) await document.exitFullscreen();
-			else await container?.requestFullscreen();
+			if (rotated || document.fullscreenElement) {
+				rotated = false;
+				if (document.fullscreenElement) await document.exitFullscreen();
+				return;
+			}
+			// На телефоне горизонтальное видео разворачиваем в альбомный режим:
+			// системный fullscreen сам не поворачивает экран в portrait-положении.
+			const phone =
+				typeof window !== 'undefined' && window.innerWidth < 768 && window.innerWidth < window.innerHeight;
+			const landscapeVideo = Boolean(videoEl && videoEl.videoWidth > videoEl.videoHeight);
+			if (phone && landscapeVideo) rotated = true;
+			await container?.requestFullscreen();
+			if (rotated) {
+				try {
+					await (screen.orientation as { lock?: (value: string) => Promise<void> } | undefined)?.lock?.('landscape');
+				} catch {
+					// not supported — CSS rotation is used instead
+				}
+			}
 		} catch {
-			// ignore
+			rotated = false;
 		}
 	}
 
@@ -739,6 +886,14 @@
 <div
 	bind:this={container}
 	class="player group relative aspect-video w-full overflow-hidden bg-black select-none {edgeToEdge ? '' : 'rounded-[20px] 2xl:rounded-[28px]'}"
+	class:rotated={rotated}
+	class:pull-settling={pullSettling}
+	class:is-playing={playing}
+	style={rotated ? '' : `transform: translate3d(0, ${pullY}px, 0) scale(${1 - Math.min(pullY / 1400, 0.06)})`}
+	ontouchstart={onPlayerTouchStart}
+	ontouchmove={onPlayerTouchMove}
+	ontouchend={onPlayerTouchEnd}
+	ontouchcancel={onPlayerTouchEnd}
 	onpointermove={wakeControls}
 	onpointerleave={() => playing && (controlsVisible = false)}
 	onkeydown={onKeydown}
@@ -760,6 +915,7 @@
 			playing = true;
 			ended = false;
 			waiting = false;
+			startTimeLoop();
 			wakeControls();
 			announce('Воспроизведение');
 		}}
@@ -767,6 +923,8 @@
 			playing = false;
 			controlsVisible = true;
 			clearTimeout(hideTimer);
+			stopTimeLoop();
+			if (videoEl) displayTime = videoEl.currentTime;
 			saveProgress(false);
 			announce('Пауза');
 		}}
@@ -774,6 +932,8 @@
 			playing = false;
 			ended = true;
 			controlsVisible = true;
+			stopTimeLoop();
+			if (videoEl) displayTime = videoEl.currentTime;
 			saveProgress(true);
 			if (autoOff) {
 				clearInterval(sleepTimer);
@@ -792,6 +952,12 @@
 		onclick={onVideoClick}
 		ondblclick={onVideoDoubleClick}
 	></video>
+
+	{#if rotated}
+		<button class="rotate-exit" onclick={() => (rotated = false)} aria-label="Выйти из полного экрана" title="Вернуться">
+			<Icon name="x" size={18} strokeWidth={2.6} />
+		</button>
+	{/if}
 
 	{#if waiting && !error && !playing}
 		<div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
@@ -856,6 +1022,16 @@
 		class:opacity-100={controlsVisible}
 	></div>
 
+	<!-- Тонкая полоса прогресса остаётся видимой, когда основные элементы управления скрыты. -->
+	<div
+		class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-black/25 transition-opacity duration-500"
+		class:opacity-0={controlsVisible || !playing}
+		class:opacity-100={!controlsVisible && playing}
+		aria-hidden="true"
+	>
+		<div class="absolute inset-y-0 left-0 bg-white/75 shadow-[0_0_10px_rgba(255,255,255,0.55)]" style="width:{playedPercent}%"></div>
+	</div>
+
 	<div
 		class="control-dock absolute inset-x-4 bottom-3 z-20 text-white transition-all duration-300 sm:inset-x-5"
 		class:opacity-0={!controlsVisible}
@@ -876,8 +1052,8 @@
 			tabindex="0"
 		>
 			<div class="seek-track relative h-1.5 w-full rounded-full bg-white/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)] transition-all duration-200 group-hover/seek:h-2" class:h-2={seeking}>
-				<div class="absolute inset-y-0 left-0 rounded-full bg-white/25" style="width:{buffered}%"></div>
-				<div class="absolute inset-y-0 left-0 rounded-full bg-linear-to-r from-white/80 to-white shadow-[0_0_12px_rgba(255,255,255,0.35)]" style="width:{playedPercent}%"></div>
+				<div class="seek-buffer absolute inset-y-0 left-0 rounded-full bg-white/25" style="width:{buffered}%"></div>
+				<div class="seek-progress absolute inset-y-0 left-0 rounded-full bg-linear-to-r from-white/80 to-white shadow-[0_0_12px_rgba(255,255,255,0.35)]" style="width:{playedPercent}%"></div>
 				<div
 					class="seek-thumb absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_2px_12px_rgba(0,0,0,0.85),0_0_0_4px_rgba(255,255,255,0.1)] transition-transform duration-200 group-hover/seek:scale-125"
 					class:scale-150={seeking}
@@ -903,16 +1079,15 @@
 			{/if}
 		</div>
 
-		<div class="mt-1.5 flex items-center gap-1">
-			<button class="play-toggle" onclick={togglePlay} aria-label={playing ? 'Пауза' : 'Играть'} title={playing ? 'Пауза (K)' : 'Играть (K)'}>
+		<div class="mt-1.5 flex items-center gap-2">
+			<button class="play-toggle control-pod play-pod" onclick={togglePlay} aria-label={playing ? 'Пауза' : 'Играть'} title={playing ? 'Пауза (K)' : 'Играть (K)'}>
 				<Icon name={playing ? 'pause' : 'play'} size={28} filled strokeWidth={2.6} />
 			</button>
 
-			<div class="group/volume flex items-center">
+			<div class="control-pod volume-pod group/volume hidden items-center sm:flex">
 				<button class="ctrl-btn" onclick={toggleMute} aria-label={muted ? 'Включить звук' : 'Выключить звук'} title="Звук (M)">
 					<Icon name={muted || volume === 0 ? 'volumeX' : 'volume'} size={20} strokeWidth={2.6} />
 				</button>
-				<button class="ctrl-btn" onclick={lowerVolume} aria-label="Убавить звук" title="Убавить звук">−</button>
 				<input
 					type="range"
 					min="0"
@@ -920,22 +1095,25 @@
 					step="0.01"
 					value={muted ? 0 : volume}
 					oninput={onVolumeInput}
-					class="volume-range h-1 w-0 cursor-pointer appearance-none rounded-full bg-white/30 opacity-0 transition-all duration-200 group-hover/volume:w-20 group-hover/volume:opacity-100"
+					style="--volume: {(muted ? 0 : volume) * 100}%"
+					class="volume-range h-1 w-0 cursor-pointer appearance-none rounded-full opacity-0 transition-all duration-300 group-hover/volume:w-20 group-hover/volume:opacity-100 group-focus-within/volume:w-20 group-focus-within/volume:opacity-100"
 					aria-label="Громкость"
 				/>
 			</div>
 
-			{#if live}
-				<span class="ml-2 inline-flex items-center gap-1.5 rounded-[8px] bg-(--bg-elevated) px-2 py-1 text-[11px] font-bold text-white">
-					<span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>LIVE
-				</span>
-			{:else}
-				<span class="time-label ml-2 text-[12px] font-bold tabular-nums text-white">
-					{formatDuration(currentTime)} <span class="text-white/45">/ {formatDuration(duration)}</span>
-				</span>
-			{/if}
+			<div class="control-pod time-pod flex">
+				{#if live}
+					<span class="inline-flex items-center gap-1.5 text-[11px] font-bold text-white">
+						<span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>LIVE
+					</span>
+				{:else}
+					<span class="time-label text-[12px] font-bold tabular-nums text-white">
+						{formatDuration(displayTime)} <span class="text-white/45">/ {formatDuration(duration)}</span>
+					</span>
+				{/if}
+			</div>
 
-			<div class="ml-auto flex items-center gap-1">
+			<div class="control-pod right-pod ml-auto flex">
 				{#if ended}
 					<button class="ctrl-pill" onclick={() => { if (videoEl) { videoEl.currentTime = 0; videoEl.play(); } }}>
 						<Icon name="history" size={16} strokeWidth={2.6} />
@@ -945,7 +1123,7 @@
 
 				<div class="relative" use:clickOutside={() => (settingsOpen = false)}>
 					<button
-						class="ctrl-btn"
+						class="ctrl-btn relative"
 						onclick={() => {
 							settingsOpen = !settingsOpen;
 							if (settingsOpen) settingsView = 'main';
@@ -954,6 +1132,9 @@
 						title="Настройки"
 					>
 						<Icon name="settings" size={22} strokeWidth={2.6} />
+						{#if isHd}
+							<span class="hd-badge" aria-hidden="true">HD</span>
+						{/if}
 					</button>
 
 					{#if settingsOpen}
@@ -1025,10 +1206,7 @@
 									<button
 										class="switch"
 										class:switch-on={subtitles}
-										onclick={() => {
-											subtitles = !subtitles;
-											localStorage.setItem(`vuetube:subtitles:${videoId}`, subtitles ? 'on' : 'off');
-										}}
+										onclick={toggleSubtitles}
 										aria-label="Показывать субтитры"
 									><span></span></button>
 								</div>
@@ -1072,14 +1250,25 @@
 					{/if}
 				</div>
 
+				<button
+					class="ctrl-btn"
+					class:is-active={subtitles && subtitleCues.length > 0}
+					onclick={toggleSubtitles}
+					aria-label={subtitles ? 'Выключить субтитры' : 'Включить субтитры'}
+					title={!subtitlesFound && subtitleCues.length === 0 ? 'Субтитры недоступны' : subtitles ? 'Выключить субтитры' : 'Включить субтитры'}
+					disabled={!subtitlesFound && subtitleCues.length === 0}
+				>
+					<Icon name="captions" size={20} strokeWidth={2.6} />
+				</button>
+
 				{#if ontheater}
-					<button class="ctrl-btn max-sm:hidden" onclick={ontheater} aria-label="Широкий режим" title="Широкий режим">
+					<button class="ctrl-btn theater-btn" onclick={ontheater} aria-label="Широкий режим" title="Широкий режим">
 						<Icon name="theater" size={20} strokeWidth={2.6} />
 					</button>
 				{/if}
 
-				<button class="ctrl-btn" onclick={toggleFullscreen} aria-label={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'} title="Полный экран (F)">
-					<Icon name={fullscreen ? 'exitFullscreen' : 'fullscreen'} size={20} strokeWidth={2.6} />
+				<button class="ctrl-btn" onclick={toggleFullscreen} aria-label={fullscreen || rotated ? 'Выйти из полноэкранного режима' : 'На весь экран'} title="Полный экран (F)">
+					<Icon name={fullscreen || rotated ? 'exitFullscreen' : 'fullscreen'} size={20} strokeWidth={2.6} />
 				</button>
 			</div>
 		</div>
@@ -1100,44 +1289,225 @@
 		bottom: 24px;
 	}
 
+	.player.pull-settling {
+		transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.rotate-exit {
+		position: absolute;
+		top: 12px;
+		left: 12px;
+		z-index: 30;
+		display: inline-flex;
+		height: 34px;
+		width: 34px;
+		align-items: center;
+		justify-content: center;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 0.6);
+		color: #fff;
+		backdrop-filter: blur(10px);
+		filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.8));
+	}
+
+	@media (max-width: 767px) {
+		.player { touch-action: pan-x; }
+		.player.rotated { touch-action: auto; }
+	}
+
+	/* Поворот экрана на телефоне для горизонтальных роликов. */
+	@media (max-width: 767px) {
+		.player.rotated {
+			position: fixed;
+			z-index: 9999;
+			top: 50%;
+			left: 50%;
+			width: 100dvh;
+			height: 100vw;
+			min-height: 100vw;
+			max-width: none;
+			aspect-ratio: auto;
+			border-radius: 0;
+			transform: translate(-50%, -50%) rotate(90deg);
+			transform-origin: center;
+		}
+		.player.rotated video {
+			object-fit: contain;
+		}
+		.player.rotated:fullscreen {
+			inset: 0;
+		}
+	}
+
+	@media (max-width: 767px) and (orientation: landscape) {
+		.player.rotated {
+			inset: 0;
+			top: 0;
+			left: 0;
+			width: 100vw;
+			height: 100dvh;
+			min-height: 0;
+			transform: none;
+		}
+	}
+
+	/* Отдельные тёмные островки управления: без стекла и без панелей под каждой иконкой. */
+	.control-pod {
+		height: 48px;
+		align-items: center;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 0.52);
+		color: #fff;
+		box-shadow: 0 10px 26px -18px rgb(0 0 0 / 0.9);
+	}
+
+	.play-pod {
+		width: 48px;
+		flex: none;
+		justify-content: center;
+		padding: 0;
+	}
+
+	.volume-pod {
+		padding: 4px;
+	}
+
+	.time-pod {
+		padding: 0 16px;
+	}
+
+	.right-pod {
+		gap: 0;
+		padding: 4px;
+	}
+
 	.ctrl-btn {
 		display: inline-flex;
 		height: 40px;
 		width: 40px;
+		flex: none;
 		align-items: center;
 		justify-content: center;
-		border-radius: 14px;
-		transition: background-color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+		border-radius: 999px;
+		color: rgb(255 255 255 / 0.86);
+		filter: drop-shadow(0 2px 5px rgb(0 0 0 / 0.7));
+		transition: color 0.18s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), filter 0.18s ease;
 	}
 	.ctrl-btn:hover {
-		background: linear-gradient(180deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.1));
-		box-shadow: 0 6px 18px -8px rgb(255 255 255 / 0.5);
-		transform: scale(1.1);
+		color: #fff;
+		transform: scale(1.12);
+		filter: drop-shadow(0 0 7px rgb(255 255 255 / 0.5));
 	}
 	.ctrl-btn:active {
 		transform: scale(0.94);
 	}
+	.ctrl-btn.is-active {
+		color: #fff;
+		filter: drop-shadow(0 0 7px rgb(255 255 255 / 0.5));
+	}
+	.ctrl-btn:disabled {
+		opacity: 0.32;
+		pointer-events: none;
+	}
+	.ctrl-btn:focus-visible,
+	.play-toggle:focus-visible,
+	.volume-range:focus-visible {
+		outline: 2px solid rgb(255 255 255 / 0.85);
+		outline-offset: 2px;
+	}
 
 	.play-toggle {
 		display: inline-flex;
-		height: 46px;
-		width: 46px;
+		height: 48px;
+		width: 48px;
 		align-items: center;
 		justify-content: center;
-		margin-right: 6px;
 		color: #fff;
 		filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.95));
 		transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), filter 0.2s ease;
 	}
 	.play-toggle:hover {
-		transform: scale(1.18);
+		transform: scale(1.06);
 		filter: drop-shadow(0 6px 16px rgb(0 0 0 / 1));
 	}
 	.play-toggle:active {
-		transform: scale(0.9);
+		transform: scale(0.94);
 	}
-	.toggle-icon {
+
+	.volume-range {
+		-webkit-appearance: none;
+		appearance: none;
+		border-radius: 999px;
+		background: linear-gradient(
+			to right,
+			#fff var(--volume, 60%),
+			rgb(255 255 255 / 0.28) var(--volume, 60%)
+		);
+	}
+	.volume-range::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		height: 12px;
+		width: 12px;
+		border: 0;
+		border-radius: 999px;
+		background: #fff;
+		box-shadow: 0 1px 4px rgb(0 0 0 / 0.55);
+	}
+	.volume-range::-moz-range-thumb {
+		height: 12px;
+		width: 12px;
+		border: 0;
+		border-radius: 999px;
+		background: #fff;
+		box-shadow: 0 1px 4px rgb(0 0 0 / 0.55);
+	}
+	.volume-range::-moz-range-track {
+		background: transparent;
+	}
+
+	@media (max-width: 639px) {
+		.control-pod {
+			height: 44px;
+		}
+		.play-pod {
+			width: 44px;
+		}
+		.play-toggle {
+			height: 44px;
+			width: 44px;
+		}
+		.ctrl-btn {
+			height: 36px;
+			width: 36px;
+		}
+		.right-pod {
+			padding: 4px;
+		}
+		.time-pod {
+			padding: 0 12px;
+		}
+		.theater-btn {
+			display: none;
+		}
+	}
+
+	.hd-badge {
+		position: absolute;
+		top: -1px;
+		right: -5px;
 		display: inline-flex;
+		height: 15px;
+		align-items: center;
+		justify-content: center;
+		border-radius: 4px;
+		background: #e11d2e;
+		padding: 0 4px;
+		color: #fff;
+		font-size: 9px;
+		font-weight: 800;
+		line-height: 1;
+		letter-spacing: 0.01em;
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
 	}
 
 	.time-label,
@@ -1202,10 +1572,28 @@
 		background: #050505;
 		transform: translateX(16px);
 	}
+	.seek-buffer {
+		transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+		will-change: width;
+	}
+
+	.seek-progress {
+		transition: width 0.18s ease-out;
+		will-change: width;
+	}
+
 	.seek-thumb {
 		box-shadow:
 			0 2px 12px rgb(0 0 0 / 0.85),
 			0 0 0 4px rgb(255 255 255 / 0.1);
+		transition: left 0.18s ease-out, transform 0.2s ease;
+		will-change: left;
+	}
+
+	/* Во время воспроизведения полоса обновляется каждый кадр — CSS-переход только мешал бы. */
+	.player.is-playing .seek-progress,
+	.player.is-playing .seek-thumb {
+		transition: transform 0.2s ease;
 	}
 
 	.ctrl-pill {

@@ -13,12 +13,14 @@
 		videoId,
 		videoOwnerId,
 		comments: initialComments,
-		count: initialCount
+		count: initialCount,
+		enabled = true
 	}: {
 		videoId: string;
 		videoOwnerId: string;
 		comments: CommentData[];
 		count: number;
+		enabled?: boolean;
 	} = $props();
 
 	let comments = $state<CommentData[]>(initialComments);
@@ -208,7 +210,11 @@
 		</div>
 	</div>
 
-	{#if user}
+	{#if !enabled}
+		<div class="mb-7 rounded-xl border border-(--border) bg-(--bg-subtle) px-4 py-3.5 text-sm text-(--text-secondary)">
+			Автор отключил комментарии к этому видео.
+		</div>
+	{:else if user}
 		<div class="mb-7 flex gap-3">
 			<Avatar name={user.name} image={user.image} id={user.id} size={38} />
 			<div class="min-w-0 flex-1">

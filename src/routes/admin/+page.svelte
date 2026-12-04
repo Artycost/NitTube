@@ -4,16 +4,18 @@
 	import VerifiedBadge from '#lib/components/VerifiedBadge.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import { formatCompact, formatDateShort, formatDuration } from '#lib/utils/format';
+	import { notificationKindMeta, type NotificationKind } from '#lib/notifications';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	type Tab = 'overview' | 'users' | 'content' | 'reports' | 'activity';
+	type Tab = 'overview' | 'users' | 'content' | 'reports' | 'notifications' | 'activity';
 	const tabs: { id: Tab; label: string; icon: string }[] = [
 		{ id: 'overview', label: 'Обзор', icon: 'chart' },
 		{ id: 'users', label: 'Пользователи', icon: 'users' },
 		{ id: 'content', label: 'Контент', icon: 'film' },
 		{ id: 'reports', label: 'Жалобы', icon: 'info' },
+		{ id: 'notifications', label: 'Рассылки', icon: 'send' },
 		{ id: 'activity', label: 'Журнал', icon: 'clock' }
 	];
 
@@ -21,7 +23,16 @@
 	let userQuery = $state('');
 	let contentQuery = $state('');
 	let contentFilter = $state<'all' | 'hidden' | 'claimed'>('all');
+	let notifAudience = $state<'all' | 'user'>('all');
+	let recipientQuery = $state('');
+	let selectedUserId = $state('');
 	const message = $derived((form as { message?: string } | null)?.message ?? '');
+	const filteredRecipients = $derived(
+		data.users.filter((u) =>
+			`${u.name} ${u.email}`.toLowerCase().includes(recipientQuery.toLowerCase())
+		)
+	);
+	const selectedRecipient = $derived(data.users.find((u) => u.id === selectedUserId));
 
 	const stats = $derived([
 		{ label: 'Визиты за сутки', value: formatCompact(data.stats.visits), hint: `${data.stats.uniqueVisitors} уникальных`, icon: 'eye' },
@@ -300,6 +311,128 @@
 		</section>
 	{/if}
 
+	{#if tab === 'notifications'}
+		<div class="notif-layout mt-5">
+			<section class="panel">
+				<div class="panel-head">
+					<div><h2 class="font-display text-[17px] font-bold">Новая рассылка</h2><p class="panel-sub">Уведомление для всех или личное сообщение</p></div>
+					<Icon name="send" size={20} class="text-(--text-tertiary)" />
+				</div>
+				<form method="POST" action="?/sendNotification" use:enhance class="notif-form-body">
+					<input type="hidden" name="audience" value={notifAudience} />
+					{#if notifAudience === 'user'}<input type="hidden" name="userId" value={selectedUserId} />{/if}
+
+					<div class="field-block">
+						<span class="field-label">Тело сообщения</span>
+						<div class="kind-grid">
+							<button type="button" class="kind-option" class:active={notifAudience === 'all'} onclick={() => (notifAudience = 'all')}>
+								<Icon name="send" size={15} />
+								Уведомление для всех
+							</button>
+							<button type="button" class="kind-option" class:active={notifAudience === 'user'} onclick={() => (notifAudience = 'user')}>
+								<Icon name="mail" size={15} />
+								Личное сообщение
+							</button>
+						</div>
+					</div>
+
+					<div class="field-block">
+						<span class="field-label">Аудитория</span>
+						<div class="segmented audience">
+							<button type="button" class:active={notifAudience === 'all'} onclick={() => (notifAudience = 'all')}>Все пользователи</button>
+							<button type="button" class:active={notifAudience === 'user'} onclick={() => (notifAudience = 'user')}>Конкретный пользователь</button>
+						</div>
+					</div>
+
+					{#if notifAudience === 'user'}
+						<div class="field-block">
+							<span class="field-label">Получатель</span>
+							<label class="search w-full">
+								<Icon name="search" size={15} />
+								<input bind:value={recipientQuery} placeholder="Имя или email" />
+							</label>
+							<div class="recipient-list">
+								{#each filteredRecipients.slice(0, 40) as u (u.id)}
+									<button type="button" class="recipient" class:active={selectedUserId === u.id} onclick={() => (selectedUserId = u.id)}>
+										<Avatar name={u.name} id={u.id} size={28} />
+										<span class="min-w-0 flex-1 text-left">
+											<span class="block truncate text-[12px] font-semibold">{u.name}</span>
+											<span class="block truncate text-[10px] text-(--text-tertiary)">{u.email}</span>
+										</span>
+										{#if selectedUserId === u.id}<Icon name="check" size={14} />{/if}
+									</button>
+								{/each}
+								{#if !filteredRecipients.length}<p class="px-2 py-3 text-center text-[11px] text-(--text-tertiary)">Никого не найдено</p>{/if}
+							</div>
+							{#if selectedRecipient}
+								<p class="selected-recipient">Получатель: <strong>{selectedRecipient.name}</strong> · {selectedRecipient.email}</p>
+							{/if}
+						</div>
+					{/if}
+
+					<label class="field-block">
+						<span class="field-label">Заголовок</span>
+						<input name="title" class="notif-input" maxlength="120" required placeholder="Например: Важное уведомление" />
+					</label>
+
+					<label class="field-block">
+						<span class="field-label">Текст сообщения</span>
+						<textarea name="body" class="notif-input notif-textarea" rows="4" maxlength="2000" required placeholder="Что нужно сообщить пользователям?"></textarea>
+					</label>
+
+					<label class="field-block">
+						<span class="field-label">Ссылка (необязательно)</span>
+						<input name="href" class="notif-input" maxlength="300" placeholder="/studio/analytics?tab=content" />
+					</label>
+
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<p class="text-[11px] text-(--text-tertiary)">
+							{notifAudience === 'all' ? 'Получат все зарегистрированные пользователи' : 'Получит только выбранный пользователь'}
+						</p>
+						<button type="submit" class="admin-btn admin-btn-accent h-9 px-4" disabled={notifAudience === 'user' && !selectedUserId}>
+							<Icon name="send" size={14} />
+							Отправить
+						</button>
+					</div>
+				</form>
+			</section>
+
+			<section class="panel">
+				<div class="panel-head">
+					<div><h2 class="font-display text-[17px] font-bold">История рассылок</h2><p class="panel-sub">{data.sentNotifications.length} сообщений</p></div>
+					<Icon name="mail" size={20} class="text-(--text-tertiary)" />
+				</div>
+				{#if data.sentNotifications.length}
+					<div>
+						{#each data.sentNotifications as n (n.id)}
+							{@const meta = notificationKindMeta[(n.kind as NotificationKind) ?? 'system']}
+							<div class="notif-history">
+								<span class="notif-history-icon"><Icon name={meta.icon} size={16} /></span>
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="text-[13px] font-semibold">{n.title}</span>
+										<span class="badge">{meta.label}</span>
+										<span class="badge">{n.userId ? 'Личное' : 'Всем'}</span>
+									</div>
+									<p class="mt-1 line-clamp-2 text-[12px] leading-snug text-(--text-secondary)">{n.body}</p>
+									<p class="mt-1 text-[10px] text-(--text-tertiary)">
+										{n.userId ? n.recipient ?? 'Пользователь' : 'Все пользователи'} · {formatDateShort(n.createdAt)} · прочитали {n.readCount}
+									</p>
+								</div>
+								<form method="POST" action="?/deleteNotification" use:enhance>
+									<input type="hidden" name="id" value={n.id} />
+									<button class="admin-btn admin-btn-danger" title="Удалить уведомление"><Icon name="trash" size={13} /></button>
+								</form>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<p class="empty">Рассылок пока нет</p>
+				{/if}
+			</section>
+		</div>
+	{/if}
+
 	{#if tab === 'activity'}
 		<section class="panel mt-5">
 			<div class="panel-head"><div><h2 class="font-display text-[17px] font-bold">Журнал действий</h2><p class="panel-sub">{data.activity.length} записей</p></div>
@@ -362,5 +495,28 @@
 	@media (min-width: 1100px) { .content-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 	.video-card { border-radius: 16px; border: 1px solid rgb(255 255 255 / 0.05); background: rgb(255 255 255 / 0.025); padding: 12px; transition: transform 0.22s cubic-bezier(0.16,1,0.3,1), background-color 0.22s ease; }
 	.video-card:hover { transform: translateY(-2px); background: rgb(255 255 255 / 0.045); }
+	.notif-layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+	@media (min-width: 1100px) { .notif-layout { grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); } }
+	.notif-form-body { display: flex; flex-direction: column; gap: 14px; padding: 0 20px 20px; }
+	.field-block { display: flex; flex-direction: column; gap: 7px; }
+	.field-label { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); }
+	.notif-input { width: 100%; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 12px; background: rgb(255 255 255 / 0.045); padding: 10px 12px; font-size: 13px; color: var(--text); outline: none; transition: border-color 0.18s ease, background-color 0.18s ease; }
+	.notif-input:focus { border-color: rgb(255 255 255 / 0.22); background: rgb(255 255 255 / 0.065); }
+	.notif-textarea { min-height: 104px; resize: vertical; line-height: 1.5; }
+	.kind-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+	.kind-option { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 9px; padding: 7px 10px; font-size: 11px; font-weight: 700; color: var(--text-secondary); transition: all 0.18s ease; }
+	.kind-option:hover { background: rgb(255 255 255 / 0.06); color: var(--text); }
+	.kind-option.active { border-color: rgb(255 255 255 / 0.16); background: rgb(255 255 255 / 0.14); color: #fff; }
+	.segmented.audience { width: 100%; }
+	.segmented.audience button { flex: 1; }
+	.recipient-list { display: flex; max-height: 188px; flex-direction: column; gap: 2px; overflow-y: auto; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 12px; background: rgb(255 255 255 / 0.02); padding: 5px; }
+	.recipient { display: flex; align-items: center; gap: 8px; border-radius: 9px; padding: 6px 8px; transition: background-color 0.16s ease; }
+	.recipient:hover { background: rgb(255 255 255 / 0.06); }
+	.recipient.active { background: rgb(255 255 255 / 0.12); }
+	.selected-recipient { font-size: 11px; color: var(--text-tertiary); }
+	.notif-history { display: flex; align-items: flex-start; gap: 12px; border-bottom: 1px solid rgb(255 255 255 / 0.045); padding: 14px 20px; }
+	.notif-history:last-child { border-bottom: 0; }
+	.notif-history-icon { display: inline-flex; height: 34px; width: 34px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 10px; background: rgb(255 255 255 / 0.07); }
+	.admin-btn:disabled { opacity: 0.45; pointer-events: none; }
 	.empty { padding: 36px 20px; text-align: center; font-size: 13px; color: var(--text-tertiary); }
 </style>

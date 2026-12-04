@@ -4,7 +4,7 @@
 </script>
 
 <a href="/" class="group flex items-center gap-2" aria-label="VueTube — на главную">
-	<span class="flex shrink-0 items-center justify-center text-(--text) transition-transform duration-300 group-hover:scale-105">
+	<span class="logo-mark flex shrink-0 items-center justify-center text-(--text)">
 		<BrandLogo size={34} />
 	</span>
 	{#if !compact}

@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
+import { unblockAccount } from '#lib/server/settings';
 import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
@@ -20,5 +21,11 @@ export const POST: RequestHandler = async ({ params, locals }) => {
 			blockedId: params.id
 		});
 	}
+	return json({ ok: true });
+};
+
+export const DELETE: RequestHandler = async ({ params, locals }) => {
+	if (!locals.user) throw error(401, 'Требуется авторизация');
+	await unblockAccount(locals.user.id, params.id);
 	return json({ ok: true });
 };

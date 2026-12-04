@@ -39,7 +39,7 @@
 						: ''}"
 					title={collapsed ? item.label : undefined}
 				>
-					<Icon name={item.icon} size={22} filled />
+					<Icon name={item.icon} size={24} />
 					<span class={collapsed ? 'leading-none' : ''}>{item.label}</span>
 				</a>
 			{/each}
@@ -51,9 +51,21 @@
 				<ShortsLogo size={18} />
 				<span class={collapsed ? 'leading-none' : ''}>Shorts</span>
 			</a>
+			{#if user}
+				<a
+					href="/studio/analytics"
+					class="nav-item {isActive('/studio/analytics') ? 'nav-item-active' : ''} {collapsed
+						? 'flex-col justify-center gap-1 px-0 py-3 text-[10px]'
+						: ''}"
+					title={collapsed ? 'Студия' : undefined}
+				>
+					<Icon name="chart" size={24} />
+					<span class={collapsed ? 'leading-none' : ''}>Студия</span>
+				</a>
+			{/if}
 		</nav>
 
-		<div class="hairline my-2"></div>
+		<div class="side-divider"></div>
 
 		{#if !collapsed}
 			<a href="/subscriptions" class="side-section-link">
@@ -85,9 +97,19 @@
 			</button>
 		{/if}
 
-		<div class="hairline my-2"></div>
+		<div class="side-divider"></div>
 
 		<nav class="flex flex-col gap-0.5">
+			<a
+				href="/history"
+				class="nav-item {isActive('/history') ? 'nav-item-active' : ''} {collapsed
+					? 'flex-col justify-center gap-1 px-0 py-3 text-[10px]'
+					: ''}"
+				title={collapsed ? 'История' : undefined}
+			>
+				<Icon name="history" size={24} />
+				<span class={collapsed ? 'leading-none' : ''}>История</span>
+			</a>
 			<a
 				href="/settings"
 				class="nav-item {isActive('/settings') ? 'nav-item-active' : ''} {collapsed
@@ -95,7 +117,7 @@
 					: ''}"
 				title={collapsed ? 'Настройки' : undefined}
 			>
-				<Icon name="settings" size={22} filled />
+				<Icon name="settings" size={24} />
 				<span class={collapsed ? 'leading-none' : ''}>Настройки</span>
 			</a>
 			{#if user}
@@ -106,7 +128,7 @@
 						: ''}"
 					title={collapsed ? 'Загрузить' : undefined}
 				>
-					<Icon name="upload" size={22} filled />
+					<Icon name="upload" size={24} />
 					<span class={collapsed ? 'leading-none' : ''}>Загрузить</span>
 				</a>
 			{/if}
@@ -117,7 +139,7 @@
 					: ''}"
 				title={collapsed ? 'Справка' : undefined}
 			>
-				<Icon name="info" size={22} filled />
+				<Icon name="help" size={24} />
 				<span class={collapsed ? 'leading-none' : ''}>Справка</span>
 			</a>
 		</nav>
@@ -160,6 +182,19 @@
 {/if}
 
 <style>
+	.side-divider {
+		flex-shrink: 0;
+		height: 1px;
+		margin: 10px 8px;
+		background: linear-gradient(
+			90deg,
+			transparent,
+			var(--border-strong) 12%,
+			var(--border-strong) 88%,
+			transparent
+		);
+		opacity: 0.9;
+	}
 	.side-section-link {
 		display: flex;
 		align-items: center;

@@ -6,6 +6,7 @@ import { comments, user, videos } from '#lib/server/db/schema';
 import { cleanText, validateUserText } from '#lib/utils/validation';
 import { findLinks, LINKS_MIN_SUBSCRIBERS } from '#lib/utils/links';
 import { getSubscriberCount } from '#lib/server/queries';
+import { getUserSettings } from '#lib/server/settings';
 import { isBanned, moderateText } from '#lib/server/moderation';
 import type { RequestHandler } from './$types';
 
@@ -21,6 +22,17 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 
 	const videoId = params.id;
 	if (!videoId) throw error(400, 'Неверный запрос');
+
+	const [videoRow] = await db
+		.select({ userId: videos.userId })
+		.from(videos)
+		.where(eq(videos.id, videoId))
+		.limit(1);
+	if (!videoRow) throw error(404, 'Видео не найдено');
+	if (videoRow.userId !== locals.user.id) {
+		const ownerSettings = await getUserSettings(videoRow.userId);
+		if (!ownerSettings.comments) throw error(403, 'Автор отключил комментарии');
+	}
 
 	let body: { content?: unknown; parentId?: unknown };
 	try {

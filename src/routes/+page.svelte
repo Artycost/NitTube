@@ -56,7 +56,7 @@
 	</section>
 {:else}
 	<div class="mx-auto max-w-[1800px] px-4 pt-4 pb-14 sm:px-6">
-		<div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
+		<div class="no-scrollbar -mx-4 hidden gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:flex sm:px-6">
 			{#each CATEGORIES as category (category)}
 				<a
 					href={category === 'Все' ? '/' : `/?category=${encodeURIComponent(category)}`}
@@ -81,23 +81,14 @@
 			</section>
 		{/if}
 
-		<div class="mt-6 mb-5">
-			<h1 class="font-display text-[22px] font-extrabold tracking-[-0.02em]">
-				{data.category === 'Все' ? 'Рекомендации' : data.category}
-			</h1>
-			<p class="mt-1 text-[12px] text-(--text-tertiary)">
-				Подбираем по оформлению канала, свежести и вашим интересам
-			</p>
-		</div>
-
 		{#if feedLoading}
-			<div class="grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" aria-busy="true">
+			<div class="grid grid-cols-1 gap-x-4 gap-y-8 sm:mt-10 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" aria-busy="true">
 				{#each Array(8) as _, index (index)}
 					<VideoCardSkeleton />
 				{/each}
 			</div>
 		{:else if data.videos.length > 0}
-			<div class="grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+			<div class="grid grid-cols-1 gap-x-4 gap-y-8 sm:mt-10 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
 				{#each data.videos as video (video.id)}
 					<VideoCard {video} />
 				{/each}

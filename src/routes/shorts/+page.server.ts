@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import type { PageServerLoad } from './$types';
-import { getShorts } from '#lib/server/queries';
+import { getShorts, getShortsVideo } from '#lib/server/queries';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
-	const shorts = await getShorts(locals.user?.id, randomUUID());
+	let shorts = await getShorts(locals.user?.id, randomUUID());
 	const requested = url.searchParams.get('v');
-	return { shorts, initialId: shorts.some((s) => s.id === requested) ? requested : null };
+	let initialId: string | null = null;
+
+	if (requested) {
+		if (shorts.some((video) => video.id === requested)) {
+			initialId = requested;
+		} else {
+			// Прямая ссылка на обычный (в том числе горизонтальный) ролик —
+			// показываем его в полноэкранном плеере первым.
+			const extra = await getShortsVideo(requested);
+			if (extra) {
+				shorts = [extra, ...shorts];
+				initialId = requested;
+			}
+		}
+	}
+
+	return { shorts, initialId };
 };
