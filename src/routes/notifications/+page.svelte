@@ -6,7 +6,7 @@
 	import { clickOutside } from '#lib/actions/clickOutside';
 	import { searchStore } from '#lib/stores/search.svelte';
 	import {
-		notificationKindMeta,
+		buildNotificationRooms,
 		type InboxNotification,
 		type NotificationKind
 	} from '#lib/notifications';
@@ -19,6 +19,7 @@
 	const subscriptions = $derived(
 		(data.subscriptions ?? []) as { id: string; name: string; image: string | null }[]
 	);
+	const rooms = $derived(buildNotificationRooms(inbox));
 	const unread = $derived(inbox.filter((item) => !item.isRead).length);
 
 	type Filter = 'all' | 'requests' | 'unread' | NotificationKind;
@@ -32,15 +33,30 @@
 		{ id: 'unread' as const, label: 'Не прочитано' }
 	];
 
-	const filtered = $derived(
-		filter === 'all'
-			? inbox
-			: filter === 'unread'
-				? inbox.filter((item) => !item.isRead)
-				: filter === 'requests'
-					? inbox.filter((item) => item.kind === 'system' || item.kind === 'message')
-					: inbox.filter((item) => item.kind === filter)
-	);
+	const filterOptions = [
+		{ id: 'subscriber' as const, label: 'Новые подписчики', icon: 'users' },
+		{ id: 'activity' as const, label: 'Активность', icon: 'heart' },
+		{ id: 'system' as const, label: 'Уведомления системы', icon: 'toolbox' },
+		{ id: 'message' as const, label: 'Личные сообщения', icon: 'mail' }
+	];
+
+	const filteredRooms = $derived.by(() => {
+		switch (filter) {
+			case 'unread':
+				return rooms.filter((room) => room.unread > 0);
+			case 'requests':
+			case 'message':
+				return rooms.filter((room) => room.personal);
+			case 'subscriber':
+				return rooms.filter((room) => room.id === 'subscribers');
+			case 'activity':
+				return rooms.filter((room) => room.id === 'activity');
+			case 'system':
+				return rooms.filter((room) => room.id === 'system');
+			default:
+				return rooms;
+		}
+	});
 </script>
 
 <svelte:head>
@@ -156,7 +172,7 @@
 			<button
 				type="button"
 				class="filter-btn"
-				class:active={filterOpen}
+				class:active={filterOpen || !['all', 'requests', 'unread'].includes(filter)}
 				onclick={() => (filterOpen = !filterOpen)}
 				aria-label="Фильтр уведомлений"
 			>
@@ -176,18 +192,18 @@
 						<Icon name="bell" size={15} />
 						Все уведомления
 					</button>
-					{#each Object.entries(notificationKindMeta) as [kind, meta] (kind)}
+					{#each filterOptions as option (option.id)}
 						<button
 							type="button"
 							class="filter-menu-item"
-							class:active={filter === kind}
+							class:active={filter === option.id}
 							onclick={() => {
-								filter = kind as NotificationKind;
+								filter = option.id;
 								filterOpen = false;
 							}}
 						>
-							<Icon name={meta.icon} size={15} />
-							{meta.label}
+							<Icon name={option.icon} size={15} />
+							{option.label}
 						</button>
 					{/each}
 				</div>
@@ -195,45 +211,50 @@
 		</div>
 	</div>
 
-	{#if inbox.length === 0}
+	{#if rooms.length === 0}
 		<EmptyState
 			icon="bell"
 			title="Пока нет уведомлений"
-			description="Здесь появятся новости платформы, важные события и сообщения от администрации."
+			description="Здесь появятся новые подписчики, активность на ваших видео и сообщения от администрации."
 		>
 			<a href="/subscriptions" class="btn-secondary">Мои подписки</a>
 		</EmptyState>
-	{:else if filtered.length === 0}
+	{:else if filteredRooms.length === 0}
 		<p class="empty-filter">В этой категории пока нет уведомлений</p>
 	{:else}
-		<div class="notif-list">
-			{#each filtered as item (item.id)}
-				{@const meta = notificationKindMeta[item.kind]}
-				{@const personal = Boolean(item.recipientId && item.senderName)}
-				<a href="/notifications/{item.id}" class="notif-row" class:unread={!item.isRead}>
-					{#if personal}
-						<span class="notif-avatar">
+		<div class="room-list">
+			{#each filteredRooms as room (room.id)}
+				<a
+					href="/notifications/room/{room.id}"
+					class="room-row"
+					class:unread={room.unread > 0}
+				>
+					{#if room.personal}
+						<span class="room-avatar">
 							<Avatar
-								name={item.senderName!}
-								image={item.senderImage}
-								id={item.senderName!}
+								name={room.senderName ?? 'VueTube'}
+								image={room.senderImage}
+								id={room.senderName ?? 'vuetube'}
 								size={54}
 							/>
 						</span>
 					{:else}
-						<span class="notif-icon" data-kind={item.kind}>
-							<Icon name={meta.icon} size={24} />
+						<span class="room-icon" data-room={room.id}>
+							<Icon name={room.icon} size={24} />
 						</span>
 					{/if}
-					<span class="notif-main">
-						<span class="notif-title">{item.title}</span>
-						<span class="notif-sub">
-							<span class="notif-body">{item.body || meta.label}</span>
-							<span class="notif-time">{timeAgo(item.createdAt)}</span>
+					<span class="room-main">
+						<span class="room-title">{room.label}</span>
+						<span class="room-sub">
+							<span class="room-body">{room.latest.body || room.latest.title}</span>
+							<span class="room-time">{timeAgo(room.latest.createdAt)}</span>
 						</span>
 					</span>
-					{#if !item.isRead}
-						<span class="notif-dot" aria-label="Непрочитанное"></span>
+					{#if room.latest.image}
+						<img class="room-thumb" src={room.latest.image} alt="" loading="lazy" />
+					{/if}
+					{#if room.unread > 0}
+						<span class="room-dot" aria-label="Непрочитанное"></span>
 					{/if}
 				</a>
 			{/each}
@@ -566,7 +587,7 @@
 		top: 44px;
 		right: 0;
 		z-index: 20;
-		width: 204px;
+		width: 214px;
 		border: 1px solid var(--border-strong);
 		border-radius: 14px;
 		background: var(--bg-elevated);
@@ -597,14 +618,14 @@
 		color: var(--text);
 	}
 
-	/* ===== Notification rows ===== */
-	.notif-list {
+	/* ===== Room rows ===== */
+	.room-list {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
 	}
 
-	.notif-row {
+	.room-row {
 		display: flex;
 		align-items: center;
 		gap: 14px;
@@ -614,15 +635,15 @@
 		transition: background-color 0.16s ease;
 	}
 
-	.notif-row:hover {
+	.room-row:hover {
 		background: var(--bg-hover);
 	}
 
-	.notif-row:active {
+	.room-row:active {
 		background: var(--bg-active);
 	}
 
-	.notif-icon {
+	.room-icon {
 		display: inline-flex;
 		width: 54px;
 		height: 54px;
@@ -630,38 +651,33 @@
 		align-items: center;
 		justify-content: center;
 		border-radius: 999px;
-		background: #2563eb;
 		color: #fff;
 	}
 
-	.notif-icon[data-kind='event'] {
+	.room-icon[data-room='subscribers'] {
+		background: #2563eb;
+	}
+
+	.room-icon[data-room='activity'] {
 		background: #ff3b6b;
 	}
 
-	.notif-icon[data-kind='violation'] {
-		background: #f59e0b;
-	}
-
-	.notif-icon[data-kind='copyright'] {
-		background: #ef4444;
-	}
-
-	.notif-icon[data-kind='system'] {
+	.room-icon[data-room='system'] {
 		background: #2f2f2f;
 		color: #e5e5e5;
 	}
 
-	:global(.light) .notif-icon[data-kind='system'] {
+	:global(.light) .room-icon[data-room='system'] {
 		background: #e5e5e5;
 		color: #111111;
 	}
 
-	.notif-avatar {
+	.room-avatar {
 		display: inline-flex;
 		flex-shrink: 0;
 	}
 
-	.notif-main {
+	.room-main {
 		display: flex;
 		min-width: 0;
 		flex: 1;
@@ -669,7 +685,7 @@
 		gap: 2px;
 	}
 
-	.notif-title {
+	.room-title {
 		overflow: hidden;
 		font-size: 15px;
 		font-weight: 650;
@@ -679,14 +695,14 @@
 		white-space: nowrap;
 	}
 
-	.notif-sub {
+	.room-sub {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		min-width: 0;
 	}
 
-	.notif-body {
+	.room-body {
 		min-width: 0;
 		flex: 1;
 		overflow: hidden;
@@ -697,13 +713,21 @@
 		white-space: nowrap;
 	}
 
-	.notif-time {
+	.room-time {
 		flex-shrink: 0;
 		font-size: 12px;
 		color: var(--text-tertiary);
 	}
 
-	.notif-dot {
+	.room-thumb {
+		width: 54px;
+		height: 40px;
+		flex-shrink: 0;
+		border-radius: 10px;
+		object-fit: cover;
+	}
+
+	.room-dot {
 		width: 8px;
 		height: 8px;
 		flex-shrink: 0;
@@ -722,7 +746,7 @@
 		.m-icon-btn,
 		.tab,
 		.filter-btn,
-		.notif-row {
+		.room-row {
 			transition: none;
 		}
 	}

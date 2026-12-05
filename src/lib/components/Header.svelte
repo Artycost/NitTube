@@ -323,6 +323,13 @@
 											<span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-(--bg-subtle)">
 												<Avatar name={room.senderName ?? 'Пользователь'} image={room.senderImage} id={room.senderName ?? 'vuetube'} size={30} />
 											</span>
+										{:else if room.latest.image}
+											<img
+												src={room.latest.image}
+												alt=""
+												class="mt-0.5 h-8 w-8 shrink-0 rounded-[9px] object-cover"
+												loading="lazy"
+											/>
 										{:else}
 											<span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-(--bg-subtle) text-(--text-secondary)"><Icon name={room.icon} size={15} /></span>
 										{/if}

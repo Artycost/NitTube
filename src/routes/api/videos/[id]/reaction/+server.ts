@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { likes, videos } from '#lib/server/db/schema';
+import { createNotification } from '#lib/server/notifications';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ params, locals }) => {
@@ -21,6 +22,13 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 	const videoId = params.id;
 	if (!videoId) throw error(400, 'Неверный запрос');
 
+	const [videoRow] = await db
+		.select({ userId: videos.userId, title: videos.title })
+		.from(videos)
+		.where(eq(videos.id, videoId))
+		.limit(1);
+	if (!videoRow) throw error(404, 'Видео не найдено');
+
 	let body: { type?: unknown };
 	try {
 		body = await request.json();
@@ -30,6 +38,12 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 
 	const type = Number(body.type);
 	if (![1, -1, 0].includes(type)) throw error(400, 'Неверный тип реакции');
+
+	const [previous] = await db
+		.select({ type: likes.type })
+		.from(likes)
+		.where(and(eq(likes.userId, locals.user.id), eq(likes.videoId, videoId)))
+		.limit(1);
 
 	if (type === 0) {
 		await db.delete(likes).where(and(eq(likes.userId, locals.user.id), eq(likes.videoId, videoId)));
@@ -57,6 +71,17 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 	const dislikeCount = Number(dislikeRow?.count ?? 0);
 
 	await db.update(videos).set({ likeCount, dislikeCount }).where(eq(videos.id, videoId));
+
+	if (type === 1 && previous?.type !== 1 && videoRow.userId !== locals.user.id) {
+		await createNotification({
+			createdBy: locals.user.id,
+			userId: videoRow.userId,
+			kind: 'activity',
+			title: 'Новый лайк',
+			body: `${locals.user.name} поставил лайк видео «${videoRow.title}».`,
+			href: `/watch/${videoId}`
+		});
+	}
 
 	return json({ likes: likeCount, dislikes: dislikeCount, reaction: type });
 };

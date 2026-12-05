@@ -254,8 +254,10 @@ export const notifications = sqliteTable(
 		createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
 		userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
 		kind: text('kind').notNull().default('news'),
+		category: text('category').notNull().default('news'),
 		title: text('title').notNull(),
 		body: text('body').notNull().default(''),
+		image: text('image'),
 		href: text('href'),
 		createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
 	},

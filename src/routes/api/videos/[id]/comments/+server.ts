@@ -8,6 +8,7 @@ import { findLinks, LINKS_MIN_SUBSCRIBERS } from '#lib/utils/links';
 import { getSubscriberCount } from '#lib/server/queries';
 import { getUserSettings } from '#lib/server/settings';
 import { isBanned, moderateText } from '#lib/server/moderation';
+import { createNotification } from '#lib/server/notifications';
 import type { RequestHandler } from './$types';
 
 import { getComments } from '#lib/server/queries';
@@ -24,7 +25,7 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 	if (!videoId) throw error(400, 'Неверный запрос');
 
 	const [videoRow] = await db
-		.select({ userId: videos.userId })
+		.select({ userId: videos.userId, title: videos.title })
 		.from(videos)
 		.where(eq(videos.id, videoId))
 		.limit(1);
@@ -82,6 +83,18 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 		.update(videos)
 		.set({ commentCount: Number(countRow?.count ?? 0) })
 		.where(eq(videos.id, videoId));
+
+	if (videoRow.userId !== locals.user.id) {
+		const preview = content.length > 120 ? `${content.slice(0, 120)}…` : content;
+		await createNotification({
+			createdBy: locals.user.id,
+			userId: videoRow.userId,
+			kind: 'activity',
+			title: parentId ? 'Новый ответ на комментарий' : 'Новый комментарий',
+			body: `${locals.user.name}: «${preview}»`,
+			href: `/watch/${videoId}`
+		});
+	}
 
 	const [author] = await db
 		.select({ id: user.id, name: user.name, image: user.image, verified: user.verified })

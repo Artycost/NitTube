@@ -25,6 +25,7 @@ export async function ensureUploadDirs() {
 		mkdir(path.join(UPLOAD_ROOT, 'thumbs'), { recursive: true }),
 		mkdir(path.join(UPLOAD_ROOT, 'avatars'), { recursive: true }),
 		mkdir(path.join(UPLOAD_ROOT, 'banners'), { recursive: true }),
+		mkdir(path.join(UPLOAD_ROOT, 'notifications'), { recursive: true }),
 		mkdir(path.join(UPLOAD_ROOT, 'subtitles'), { recursive: true })
 	]);
 }
@@ -37,7 +38,7 @@ function extensionFor(file: File, fallback: string): string {
 	return fallback;
 }
 
-export async function saveUpload(file: File, folder: 'videos' | 'thumbs' | 'avatars' | 'banners'): Promise<string> {
+export async function saveUpload(file: File, folder: 'videos' | 'thumbs' | 'avatars' | 'banners' | 'notifications'): Promise<string> {
 	await ensureUploadDirs();
 	const fallback = folder === 'videos' ? '.mp4' : '.jpg';
 	const name = `${randomUUID()}${extensionFor(file, fallback)}`;

@@ -8,6 +8,7 @@
 	import MiniPlayer from '#lib/components/MiniPlayer.svelte';
 	import SearchModal from '#lib/components/SearchModal.svelte';
 	import Toasts from '#lib/components/Toasts.svelte';
+	import MobileAccountMenu from '#lib/components/account/MobileAccountMenu.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { settingsStore } from '#lib/stores/settings.svelte';
 	import { themeStore } from '#lib/stores/theme.svelte';
@@ -80,7 +81,7 @@
 			notifications={data.notifications}
 			notificationsUnread={data.notificationsUnread}
 			forceDrawer={watchPage}
-			hiddenOnMobile={shortsPage || notificationsPage}
+			hiddenOnMobile={shortsPage || notificationsPage || channelPage}
 		/>
 		{#if data.ban?.banned}
 			<div class="flex flex-wrap items-center justify-center gap-2 bg-(--bg-elevated) px-4 py-2 text-center text-[12px] font-semibold text-(--text)" role="alert">
@@ -107,4 +108,5 @@
 	<SearchModal />
 	<MiniPlayer />
 	<Toasts />
+	<MobileAccountMenu />
 </div>

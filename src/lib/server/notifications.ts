@@ -20,8 +20,10 @@ export async function getInbox(userId: string, limit = 50): Promise<InboxNotific
 		.select({
 			id: notifications.id,
 			kind: notifications.kind,
+			category: notifications.category,
 			title: notifications.title,
 			body: notifications.body,
+			image: notifications.image,
 			href: notifications.href,
 			createdAt: notifications.createdAt,
 			recipientId: notifications.userId,
@@ -54,8 +56,10 @@ export async function getInbox(userId: string, limit = 50): Promise<InboxNotific
 	return rows.map((row) => ({
 		id: row.id,
 		kind: row.kind as NotificationKind,
+		category: row.category,
 		title: row.title,
 		body: row.body,
+		image: row.image,
 		href: row.href,
 		createdAt: row.createdAt.toISOString(),
 		isRead: readIds.has(row.id),
@@ -86,8 +90,10 @@ export async function createNotification(input: {
 	createdBy: string | null;
 	userId?: string | null;
 	kind: NotificationKind;
+	category?: string | null;
 	title: string;
 	body: string;
+	image?: string | null;
 	href?: string | null;
 }): Promise<string> {
 	const id = randomUUID();
@@ -96,8 +102,10 @@ export async function createNotification(input: {
 		createdBy: input.createdBy,
 		userId: input.userId ?? null,
 		kind: input.kind,
+		category: input.category ?? 'news',
 		title: input.title,
 		body: input.body,
+		image: input.image ?? null,
 		href: input.href ?? null
 	});
 	return id;
@@ -121,6 +129,17 @@ export async function markNotificationRead(
 		.onConflictDoNothing();
 
 	return row;
+}
+
+export async function markNotificationsRead(ids: string[], userId: string): Promise<number> {
+	if (!ids.length) return 0;
+
+	await db
+		.insert(notificationReads)
+		.values(ids.map((notificationId) => ({ id: randomUUID(), notificationId, userId })))
+		.onConflictDoNothing();
+
+	return ids.length;
 }
 
 export async function markAllNotificationsRead(userId: string): Promise<number> {

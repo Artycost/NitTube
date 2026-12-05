@@ -3,6 +3,9 @@ import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { blockedUsers, channelViews, user, userSettings } from '#lib/server/db/schema';
 
+export type VisibilityScope = 'everyone' | 'followers' | 'only_me';
+export type AgeRestriction = 'all' | '16' | '18';
+
 export const DEFAULT_SETTINGS = {
 	theme: 'system' as 'light' | 'dark' | 'system',
 	// Активность
@@ -12,6 +15,7 @@ export const DEFAULT_SETTINGS = {
 	// Аккаунт
 	securityAlerts: true,
 	profileSharing: true,
+	twoFactor: false,
 	// Видимость
 	privateAccount: false,
 	showHistory: true,
@@ -19,10 +23,22 @@ export const DEFAULT_SETTINGS = {
 	comments: true,
 	mentions: true,
 	downloads: true,
+	reuseContent: true,
+	showProfileOnLinks: true,
+	showViewers: true,
+	subscriptionsVisibility: 'everyone' as VisibilityScope,
+	likedVisibility: 'everyone' as VisibilityScope,
 	// Контент и отображение
 	compact: false,
 	autoplay: true,
-	music: true
+	music: true,
+	messages: true,
+	saveData: false,
+	ageRestriction: 'all' as AgeRestriction,
+	// Эфир
+	liveNotifications: true,
+	// Ключ входа (генерируется на сервере, показывается в аккаунте)
+	loginKey: ''
 };
 
 export type UserSettings = typeof DEFAULT_SETTINGS;
@@ -33,15 +49,25 @@ const BOOLEANS: (keyof UserSettings)[] = [
 	'familyLinking',
 	'securityAlerts',
 	'profileSharing',
+	'twoFactor',
 	'privateAccount',
 	'showHistory',
 	'comments',
 	'mentions',
 	'downloads',
+	'reuseContent',
+	'showProfileOnLinks',
+	'showViewers',
 	'compact',
 	'autoplay',
-	'music'
+	'music',
+	'messages',
+	'saveData',
+	'liveNotifications'
 ];
+
+const VISIBILITY: VisibilityScope[] = ['everyone', 'followers', 'only_me'];
+const AGES: AgeRestriction[] = ['all', '16', '18'];
 
 function normalize(value: unknown): UserSettings {
 	const result: UserSettings = { ...DEFAULT_SETTINGS };
@@ -54,6 +80,18 @@ function normalize(value: unknown): UserSettings {
 	}
 	if (typeof raw.dailyLimit === 'number' && Number.isFinite(raw.dailyLimit)) {
 		result.dailyLimit = Math.max(0, Math.min(24 * 60, Math.round(raw.dailyLimit)));
+	}
+	if (VISIBILITY.includes(raw.subscriptionsVisibility as VisibilityScope)) {
+		result.subscriptionsVisibility = raw.subscriptionsVisibility as VisibilityScope;
+	}
+	if (VISIBILITY.includes(raw.likedVisibility as VisibilityScope)) {
+		result.likedVisibility = raw.likedVisibility as VisibilityScope;
+	}
+	if (AGES.includes(raw.ageRestriction as AgeRestriction)) {
+		result.ageRestriction = raw.ageRestriction as AgeRestriction;
+	}
+	if (typeof raw.loginKey === 'string' && /^[A-Z0-9-]{6,32}$/.test(raw.loginKey)) {
+		result.loginKey = raw.loginKey;
 	}
 	return result;
 }

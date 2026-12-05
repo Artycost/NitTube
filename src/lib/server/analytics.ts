@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db } from './db';
-import { comments, likes, subscriptions, user, videoViews, videos, watchHistory } from './db/schema';
+import { comments, likes, streams, streamMessages, subscriptions, user, videoViews, videos, watchHistory } from './db/schema';
 
 const DAY_MS = 86_400_000;
 const VIEWER_COOKIE = 'vt_viewer';
@@ -93,6 +93,15 @@ export type ChannelAnalytics = {
 		image: string | null;
 		videoTitle: string;
 		videoId: string;
+	}[];
+	recentStreamMessages: {
+		id: string;
+		content: string;
+		createdAt: string;
+		author: string;
+		image: string | null;
+		streamTitle: string;
+		streamId: string;
 	}[];
 };
 
@@ -190,7 +199,7 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 	const now = new Date();
 	const today = startOfUtcDay(now);
 
-	const [videoRows, viewRows, historyRows, likeRows, commentRows, subRows, recentSubscribers, recentComments] =
+	const [videoRows, viewRows, historyRows, likeRows, commentRows, subRows, recentSubscribers, recentComments, recentStreamMessages] =
 		await Promise.all([
 			db
 				.select({
@@ -279,7 +288,23 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 				.innerJoin(videos, eq(comments.videoId, videos.id))
 				.where(eq(videos.userId, userId))
 				.orderBy(desc(comments.createdAt))
-				.limit(30)
+				.limit(30),
+			db
+				.select({
+					id: streamMessages.id,
+					content: streamMessages.content,
+					createdAt: streamMessages.createdAt,
+					author: user.name,
+					image: user.image,
+					streamTitle: streams.title,
+					streamId: streams.id
+				})
+				.from(streamMessages)
+				.innerJoin(streams, eq(streamMessages.streamId, streams.id))
+				.innerJoin(user, eq(streamMessages.userId, user.id))
+				.where(eq(streams.userId, userId))
+				.orderBy(desc(streamMessages.createdAt))
+				.limit(50)
 		]);
 
 	const videoMap = new Map(videoRows.map((video) => [video.id, video]));
@@ -561,6 +586,10 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 			createdAt: row.createdAt.toISOString()
 		})),
 		recentComments: recentComments.map((row) => ({
+			...row,
+			createdAt: row.createdAt.toISOString()
+		})),
+		recentStreamMessages: recentStreamMessages.map((row) => ({
 			...row,
 			createdAt: row.createdAt.toISOString()
 		}))

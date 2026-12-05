@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import type { Actions, PageServerLoad } from './$types';
@@ -20,8 +20,9 @@ import {
 } from '#lib/server/db/schema';
 import { isAdmin } from '#lib/server/admin';
 import { upholdClaim } from '#lib/server/copyright';
-import { publicToPath, subtitlePath } from '#lib/server/files';
+import { deleteUpload, publicToPath, saveUpload, subtitlePath, MAX_IMAGE_SIZE } from '#lib/server/files';
 import { createNotification } from '#lib/server/notifications';
+import { ADMIN_NOTIFICATION_KINDS, normalizeNotificationCategory } from '#lib/notifications';
 
 function guard(locals: App.Locals) {
 	if (!locals.user || !isAdmin(locals.user.email)) throw error(403, 'Доступ запрещён');
@@ -188,8 +189,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.select({
 			id: notifications.id,
 			kind: notifications.kind,
+			category: notifications.category,
 			title: notifications.title,
 			body: notifications.body,
+			image: notifications.image,
 			href: notifications.href,
 			userId: notifications.userId,
 			createdAt: notifications.createdAt,
@@ -197,6 +200,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		})
 		.from(notifications)
 		.leftJoin(user, eq(notifications.userId, user.id))
+		.where(inArray(notifications.kind, [...ADMIN_NOTIFICATION_KINDS]))
 		.orderBy(desc(notifications.createdAt))
 		.limit(100);
 
@@ -503,9 +507,12 @@ export const actions: Actions = {
 		const audience = form.get('audience') === 'user' ? 'user' : 'all';
 		const userId = audience === 'user' ? String(form.get('userId') ?? '') : null;
 		const kind = audience === 'user' ? 'message' : 'system';
+		const category = normalizeNotificationCategory(form.get('category'));
 		const title = String(form.get('title') ?? '').trim().slice(0, 120);
 		const body = String(form.get('body') ?? '').trim().slice(0, 2000);
 		let href = String(form.get('href') ?? '').trim().slice(0, 300);
+		const imageUrl = String(form.get('imageUrl') ?? '').trim().slice(0, 300);
+		const imageFile = form.get('imageFile');
 
 		if (!title || !body) return fail(400, { message: 'Заполните заголовок и текст сообщения' });
 		if (audience === 'user') {
@@ -515,19 +522,38 @@ export const actions: Actions = {
 		}
 		if (href && !href.startsWith('/')) href = `/${href}`;
 
+		let image: string | null = null;
+		if (imageUrl) {
+			if (!/^(\/|https?:\/\/)/i.test(imageUrl)) {
+				return fail(400, { message: 'Ссылка на фото должна начинаться с / или https://' });
+			}
+			image = imageUrl;
+		}
+		if (imageFile instanceof File && imageFile.size > 0) {
+			if (!imageFile.type.startsWith('image/')) {
+				return fail(400, { message: 'Файл должен быть изображением' });
+			}
+			if (imageFile.size > MAX_IMAGE_SIZE) {
+				return fail(400, { message: 'Изображение больше 8 МБ' });
+			}
+			image = await saveUpload(imageFile, 'notifications');
+		}
+
 		await createNotification({
 			createdBy: locals.user!.id,
 			userId,
 			kind,
+			category,
 			title,
 			body,
+			image,
 			href: href || null
 		});
 		await log(
 			locals.user!.id,
 			'send_notification',
 			userId,
-			`${kind} · ${audience === 'all' ? 'все пользователи' : 'адресное сообщение'}`
+			`${kind} · ${category} · ${audience === 'all' ? 'все пользователи' : 'адресное сообщение'}`
 		);
 		return {
 			ok: true,
@@ -541,7 +567,14 @@ export const actions: Actions = {
 		guard(locals);
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!id) return fail(400, { message: 'Уведомление не найдено' });
+		const [row] = await db
+			.select({ image: notifications.image })
+			.from(notifications)
+			.where(eq(notifications.id, id))
+			.limit(1);
+		if (!row) return fail(404, { message: 'Уведомление не найдено' });
 		await db.delete(notifications).where(eq(notifications.id, id));
+		await deleteUpload(row.image);
 		await log(locals.user!.id, 'delete_notification', id, 'Уведомление удалено');
 		return { ok: true, message: 'Уведомление удалено' };
 	},

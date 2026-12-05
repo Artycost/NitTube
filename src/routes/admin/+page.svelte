@@ -4,7 +4,12 @@
 	import VerifiedBadge from '#lib/components/VerifiedBadge.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import { formatCompact, formatDateShort, formatDuration } from '#lib/utils/format';
-	import { notificationKindMeta, type NotificationKind } from '#lib/notifications';
+	import {
+		NOTIFICATION_CATEGORIES,
+		notificationCategoryLabel,
+		notificationKindMeta,
+		type NotificationKind
+	} from '#lib/notifications';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -24,8 +29,31 @@
 	let contentQuery = $state('');
 	let contentFilter = $state<'all' | 'hidden' | 'claimed'>('all');
 	let notifAudience = $state<'all' | 'user'>('all');
+	let notifCategory = $state('news');
+	let notifImagePreview = $state('');
+	let notifImageInput = $state<HTMLInputElement | null>(null);
 	let recipientQuery = $state('');
 	let selectedUserId = $state('');
+
+	function pickNotificationImage(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (notifImagePreview.startsWith('blob:')) URL.revokeObjectURL(notifImagePreview);
+		notifImagePreview = file ? URL.createObjectURL(file) : '';
+	}
+
+	function clearNotificationImage() {
+		if (notifImagePreview.startsWith('blob:')) URL.revokeObjectURL(notifImagePreview);
+		notifImagePreview = '';
+		if (notifImageInput) notifImageInput.value = '';
+	}
+
+	function resetNotificationForm(result: { type: string }) {
+		if (result.type === 'success') {
+			clearNotificationImage();
+			notifCategory = 'news';
+		}
+	}
 	const message = $derived((form as { message?: string } | null)?.message ?? '');
 	const filteredRecipients = $derived(
 		data.users.filter((u) =>
@@ -318,12 +346,22 @@
 					<div><h2 class="font-display text-[17px] font-bold">Новая рассылка</h2><p class="panel-sub">Уведомление для всех или личное сообщение</p></div>
 					<Icon name="send" size={20} class="text-(--text-tertiary)" />
 				</div>
-				<form method="POST" action="?/sendNotification" use:enhance class="notif-form-body">
+				<form
+					method="POST"
+					action="?/sendNotification"
+					enctype="multipart/form-data"
+					use:enhance={() => async ({ result, update }) => {
+						await update();
+						resetNotificationForm(result);
+					}}
+					class="notif-form-body"
+				>
 					<input type="hidden" name="audience" value={notifAudience} />
 					{#if notifAudience === 'user'}<input type="hidden" name="userId" value={selectedUserId} />{/if}
+					<input type="hidden" name="category" value={notifCategory} />
 
 					<div class="field-block">
-						<span class="field-label">Тело сообщения</span>
+						<span class="field-label">Тип уведомления</span>
 						<div class="kind-grid">
 							<button type="button" class="kind-option" class:active={notifAudience === 'all'} onclick={() => (notifAudience = 'all')}>
 								<Icon name="send" size={15} />
@@ -337,10 +375,19 @@
 					</div>
 
 					<div class="field-block">
-						<span class="field-label">Аудитория</span>
-						<div class="segmented audience">
-							<button type="button" class:active={notifAudience === 'all'} onclick={() => (notifAudience = 'all')}>Все пользователи</button>
-							<button type="button" class:active={notifAudience === 'user'} onclick={() => (notifAudience = 'user')}>Конкретный пользователь</button>
+						<span class="field-label">Категория</span>
+						<div class="kind-grid">
+							{#each NOTIFICATION_CATEGORIES as category (category.id)}
+								<button
+									type="button"
+									class="kind-option"
+									class:active={notifCategory === category.id}
+									onclick={() => (notifCategory = category.id)}
+								>
+									<Icon name={category.icon} size={15} />
+									{category.label}
+								</button>
+							{/each}
 						</div>
 					</div>
 
@@ -380,6 +427,38 @@
 						<textarea name="body" class="notif-input notif-textarea" rows="4" maxlength="2000" required placeholder="Что нужно сообщить пользователям?"></textarea>
 					</label>
 
+					<div class="field-block">
+						<span class="field-label">Фотография (необязательно)</span>
+						<div class="upload-row">
+							<label class="upload-zone" class:has-preview={Boolean(notifImagePreview)}>
+								<input
+									type="file"
+									name="imageFile"
+									accept="image/*"
+									class="upload-file"
+									onchange={pickNotificationImage}
+									bind:this={notifImageInput}
+								/>
+								{#if notifImagePreview}
+									<img src={notifImagePreview} alt="Предпросмотр" class="upload-preview" />
+									<span class="upload-overlay"><Icon name="camera" size={15} /> Заменить фото</span>
+								{:else}
+									<span class="upload-empty">
+										<Icon name="image" size={20} />
+										<span class="upload-title">Прикрепить фотографию</span>
+										<span class="upload-hint">JPG, PNG, WebP или AVIF · до 8 МБ</span>
+									</span>
+								{/if}
+							</label>
+							{#if notifImagePreview}
+								<button type="button" class="upload-clear" onclick={clearNotificationImage} title="Убрать фото">
+									<Icon name="x" size={15} />
+								</button>
+							{/if}
+						</div>
+						<input name="imageUrl" class="notif-input" maxlength="300" placeholder="или ссылка: https://… / /media/…" />
+					</div>
+
 					<label class="field-block">
 						<span class="field-label">Ссылка (необязательно)</span>
 						<input name="href" class="notif-input" maxlength="300" placeholder="/studio/analytics?tab=content" />
@@ -407,11 +486,15 @@
 						{#each data.sentNotifications as n (n.id)}
 							{@const meta = notificationKindMeta[(n.kind as NotificationKind) ?? 'system']}
 							<div class="notif-history">
-								<span class="notif-history-icon"><Icon name={meta.icon} size={16} /></span>
+								{#if n.image}
+									<img src={n.image} alt="" class="notif-history-thumb" loading="lazy" />
+								{:else}
+									<span class="notif-history-icon"><Icon name={meta.icon} size={16} /></span>
+								{/if}
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-1.5">
 										<span class="text-[13px] font-semibold">{n.title}</span>
-										<span class="badge">{meta.label}</span>
+										<span class="badge">{notificationCategoryLabel(n.category)}</span>
 										<span class="badge">{n.userId ? 'Личное' : 'Всем'}</span>
 									</div>
 									<p class="mt-1 line-clamp-2 text-[12px] leading-snug text-(--text-secondary)">{n.body}</p>
@@ -507,16 +590,28 @@
 	.kind-option { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 9px; padding: 7px 10px; font-size: 11px; font-weight: 700; color: var(--text-secondary); transition: all 0.18s ease; }
 	.kind-option:hover { background: rgb(255 255 255 / 0.06); color: var(--text); }
 	.kind-option.active { border-color: rgb(255 255 255 / 0.16); background: rgb(255 255 255 / 0.14); color: #fff; }
-	.segmented.audience { width: 100%; }
-	.segmented.audience button { flex: 1; }
 	.recipient-list { display: flex; max-height: 188px; flex-direction: column; gap: 2px; overflow-y: auto; border: 1px solid rgb(255 255 255 / 0.07); border-radius: 12px; background: rgb(255 255 255 / 0.02); padding: 5px; }
 	.recipient { display: flex; align-items: center; gap: 8px; border-radius: 9px; padding: 6px 8px; transition: background-color 0.16s ease; }
 	.recipient:hover { background: rgb(255 255 255 / 0.06); }
 	.recipient.active { background: rgb(255 255 255 / 0.12); }
 	.selected-recipient { font-size: 11px; color: var(--text-tertiary); }
+	.upload-row { display: flex; align-items: stretch; gap: 8px; }
+	.upload-zone { position: relative; display: flex; min-height: 96px; flex: 1; cursor: pointer; align-items: center; justify-content: center; overflow: hidden; border: 1px dashed rgb(255 255 255 / 0.16); border-radius: 14px; background: rgb(255 255 255 / 0.025); transition: border-color 0.18s ease, background-color 0.18s ease; }
+	.upload-zone:hover { border-color: rgb(255 255 255 / 0.32); background: rgb(255 255 255 / 0.045); }
+	.upload-zone.has-preview { border-style: solid; border-color: rgb(255 255 255 / 0.1); }
+	.upload-file { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; cursor: pointer; opacity: 0; }
+	.upload-empty { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 14px; color: var(--text-tertiary); }
+	.upload-title { margin-top: 2px; font-size: 12px; font-weight: 700; color: var(--text-secondary); }
+	.upload-hint { font-size: 10px; color: var(--text-tertiary); }
+	.upload-preview { width: 100%; max-height: 190px; object-fit: cover; display: block; }
+	.upload-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgb(0 0 0 / 0.45); font-size: 11px; font-weight: 700; color: #fff; opacity: 0; transition: opacity 0.18s ease; }
+	.upload-zone:hover .upload-overlay { opacity: 1; }
+	.upload-clear { display: grid; width: 38px; flex-shrink: 0; place-items: center; border-radius: 12px; background: rgb(255 255 255 / 0.08); color: var(--text-secondary); transition: background-color 0.18s ease, color 0.18s ease; }
+	.upload-clear:hover { background: rgb(255 255 255 / 0.16); color: var(--text); }
 	.notif-history { display: flex; align-items: flex-start; gap: 12px; border-bottom: 1px solid rgb(255 255 255 / 0.045); padding: 14px 20px; }
 	.notif-history:last-child { border-bottom: 0; }
 	.notif-history-icon { display: inline-flex; height: 34px; width: 34px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 10px; background: rgb(255 255 255 / 0.07); }
+	.notif-history-thumb { width: 46px; height: 34px; flex-shrink: 0; border-radius: 10px; object-fit: cover; }
 	.admin-btn:disabled { opacity: 0.45; pointer-events: none; }
 	.empty { padding: 36px 20px; text-align: center; font-size: 13px; color: var(--text-tertiary); }
 </style>

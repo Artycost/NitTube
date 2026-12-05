@@ -23,6 +23,7 @@
 
 	let range = $state(28);
 	let contentFilter = $state<'all' | 'video' | 'short'>('all');
+	let feedbackTab = $state<'comments' | 'chat'>('comments');
 	let feedbackText = $state('');
 	let sendingFeedback = $state(false);
 	let chartHover = $state<number | null>(null);
@@ -160,7 +161,7 @@
 			case 'audience':
 				return { title: 'Аудитория', subtitle: 'Кто смотрит ваш канал' };
 			case 'comments':
-				return { title: 'Отзывы', subtitle: 'Комментарии зрителей к вашим видео' };
+				return { title: 'Отзывы', subtitle: 'Комментарии и чат ваших трансляций' };
 			case 'subtitles':
 				return { title: 'Субтитры', subtitle: 'Управляйте субтитрами к видео' };
 			case 'copyright':
@@ -618,24 +619,61 @@
 		{:else if tab === 'comments'}
 			<section class="studio-card">
 				<div class="mb-5 flex items-start justify-between gap-3">
-					<div><h2 class="font-display text-[17px] font-bold">Комментарии</h2><p class="mt-1 text-[12px] text-(--text-tertiary)">Последние отзывы зрителей</p></div>
+					<div><h2 class="font-display text-[17px] font-bold">Отзывы</h2><p class="mt-1 text-[12px] text-(--text-tertiary)">Комментарии и сообщения из чата трансляций</p></div>
 					<span class="studio-icon-badge"><StudioIcon name="comment" size={18} /></span>
 				</div>
-				{#if analytics.recentComments.length > 0}
+
+				<div class="mb-5 inline-flex gap-1 rounded-[10px] bg-(--bg-subtle) p-1">
+					<button
+						type="button"
+						class="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold transition {feedbackTab === 'comments' ? 'bg-(--bg-active) text-(--text)' : 'text-(--text-tertiary) hover:text-(--text)'}"
+						onclick={() => (feedbackTab = 'comments')}
+					>
+						Комментарии
+						{#if analytics.recentComments.length}<span class="ml-1 text-(--text-tertiary)">{analytics.recentComments.length}</span>{/if}
+					</button>
+					<button
+						type="button"
+						class="rounded-[8px] px-3 py-1.5 text-[12px] font-semibold transition {feedbackTab === 'chat' ? 'bg-(--bg-active) text-(--text)' : 'text-(--text-tertiary) hover:text-(--text)'}"
+						onclick={() => (feedbackTab = 'chat')}
+					>
+						Чат
+						{#if analytics.recentStreamMessages.length}<span class="ml-1 text-(--text-tertiary)">{analytics.recentStreamMessages.length}</span>{/if}
+					</button>
+				</div>
+
+				{#if feedbackTab === 'comments'}
+					{#if analytics.recentComments.length > 0}
+						<div class="flex flex-col gap-2">
+							{#each analytics.recentComments as comment (comment.id)}
+								<a href="/watch/{comment.videoId}" class="flex gap-3 rounded-[14px] p-3 transition hover:bg-(--bg-subtle)">
+									<Avatar name={comment.author} image={comment.image} id={comment.author} size={38} />
+									<div class="min-w-0">
+										<p class="flex flex-wrap items-center gap-2 text-[13px]"><strong class="truncate">{comment.author}</strong><span class="text-[11px] text-(--text-tertiary)">{timeAgo(comment.createdAt)}</span></p>
+										<p class="mt-1 text-[13px] leading-relaxed text-(--text-secondary)">{comment.content}</p>
+										<p class="mt-1.5 truncate text-[11px] text-(--text-tertiary)">к видео «{comment.videoTitle}»</p>
+									</div>
+								</a>
+							{/each}
+						</div>
+					{:else}
+						<p class="text-[13px] text-(--text-tertiary)">Комментариев пока нет</p>
+					{/if}
+				{:else if analytics.recentStreamMessages.length > 0}
 					<div class="flex flex-col gap-2">
-						{#each analytics.recentComments as comment (comment.id)}
-							<a href="/watch/{comment.videoId}" class="flex gap-3 rounded-[14px] p-3 transition hover:bg-(--bg-subtle)">
-								<Avatar name={comment.author} image={comment.image} id={comment.author} size={38} />
+						{#each analytics.recentStreamMessages as message (message.id)}
+							<div class="flex gap-3 rounded-[14px] p-3 transition hover:bg-(--bg-subtle)">
+								<Avatar name={message.author} image={message.image} id={message.author} size={38} />
 								<div class="min-w-0">
-									<p class="flex flex-wrap items-center gap-2 text-[13px]"><strong class="truncate">{comment.author}</strong><span class="text-[11px] text-(--text-tertiary)">{timeAgo(comment.createdAt)}</span></p>
-									<p class="mt-1 text-[13px] leading-relaxed text-(--text-secondary)">{comment.content}</p>
-									<p class="mt-1.5 truncate text-[11px] text-(--text-tertiary)">к видео «{comment.videoTitle}»</p>
+									<p class="flex flex-wrap items-center gap-2 text-[13px]"><strong class="truncate">{message.author}</strong><span class="text-[11px] text-(--text-tertiary)">{timeAgo(message.createdAt)}</span></p>
+									<p class="mt-1 text-[13px] leading-relaxed text-(--text-secondary)">{message.content}</p>
+									<p class="mt-1.5 truncate text-[11px] text-(--text-tertiary)">в чате трансляции «{message.streamTitle || 'Без названия'}»</p>
 								</div>
-							</a>
+							</div>
 						{/each}
 					</div>
 				{:else}
-					<p class="text-[13px] text-(--text-tertiary)">Комментариев пока нет</p>
+					<p class="text-[13px] text-(--text-tertiary)">Сообщений в чате пока нет</p>
 				{/if}
 			</section>
 		{:else if tab === 'subtitles'}

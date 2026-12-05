@@ -10,13 +10,40 @@ export type NotificationRoomId = (typeof NOTIFICATION_ROOM_IDS)[number];
 /** Типы, которые администратор может отправить вручную из панели. */
 export const ADMIN_NOTIFICATION_KINDS = ['system', 'message'] as const;
 
+/** Категории системных уведомлений — используются фильтрами в комнате. */
+export const NOTIFICATION_CATEGORIES = [
+	{ id: 'news', label: 'Обновления', icon: 'news' },
+	{ id: 'moderation', label: 'Модерация', icon: 'lock' },
+	{ id: 'streams', label: 'Трансляции', icon: 'monitor' },
+	{ id: 'platform', label: 'Платформа', icon: 'globe' },
+	{ id: 'account', label: 'Аккаунт', icon: 'user' }
+] as const;
+
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]['id'];
+
+export function normalizeNotificationCategory(value: unknown): NotificationCategory {
+	return NOTIFICATION_CATEGORIES.some((category) => category.id === value)
+		? (value as NotificationCategory)
+		: 'news';
+}
+
+export function notificationCategoryLabel(value: string | null | undefined): string {
+	return NOTIFICATION_CATEGORIES.find((category) => category.id === value)?.label ?? 'Обновления';
+}
+
+export function notificationCategoryIcon(value: string | null | undefined): string {
+	return NOTIFICATION_CATEGORIES.find((category) => category.id === value)?.icon ?? 'news';
+}
+
 export type NotificationTone = 'neutral' | 'positive' | 'warning' | 'danger';
 
 export type InboxNotification = {
 	id: string;
 	kind: NotificationKind;
+	category: string;
 	title: string;
 	body: string;
+	image: string | null;
 	href: string | null;
 	createdAt: string;
 	isRead: boolean;
@@ -123,9 +150,18 @@ export function buildNotificationRooms(items: InboxNotification[]): Notification
 		}
 	}
 
-	return [...rooms.values()].sort(
-		(a, b) => new Date(b.latest.createdAt).getTime() - new Date(a.latest.createdAt).getTime()
-	);
+	const categoryOrder = new Map<string, number>([
+		['subscribers', 0],
+		['activity', 1],
+		['system', 2]
+	]);
+
+	return [...rooms.values()].sort((a, b) => {
+		const aOrder = categoryOrder.get(a.id) ?? 3;
+		const bOrder = categoryOrder.get(b.id) ?? 3;
+		if (aOrder !== bOrder) return aOrder - bOrder;
+		return new Date(b.latest.createdAt).getTime() - new Date(a.latest.createdAt).getTime();
+	});
 }
 
 export function getNotificationRoomInfo(roomId: string, items: InboxNotification[]) {
