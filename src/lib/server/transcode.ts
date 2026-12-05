@@ -42,14 +42,14 @@ const EMPTY_MEDIA: MediaInfo = {
 
 /** Upper bounds (kb/s) so a rendition never becomes bigger than the original. */
 const BITRATE_CAPS: Record<number, number> = {
-	144: 140,
-	240: 280,
-	360: 550,
-	480: 900,
-	720: 1800,
-	1080: 3500,
-	1440: 6000,
-	2160: 12000
+	144: 400,
+	240: 800,
+	360: 1500,
+	480: 2500,
+	720: 5000,
+	1080: 10000,
+	1440: 18000,
+	2160: 35000
 };
 
 function runFfmpeg(args: string[]): Promise<void> {
@@ -58,7 +58,9 @@ function runFfmpeg(args: string[]): Promise<void> {
 		const bin = ffmpegPath as string;
 		const proc = spawn(bin, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin', ...args]) as ChildProcess;
 		let stderr = '';
-		proc.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+		proc.stderr?.on('data', (chunk: Buffer) => {
+			stderr = (stderr + chunk.toString()).slice(-8192);
+		});
 		proc.on('error', reject);
 		proc.on('close', (code) => {
 			if (code === 0) resolve();
@@ -73,7 +75,9 @@ function probeOutput(source: string): Promise<string> {
 		const bin = ffmpegPath as string;
 		const proc = spawn(bin, ['-hide_banner', '-nostdin', '-i', source]) as ChildProcess;
 		let out = '';
-		proc.stderr?.on('data', (chunk: Buffer) => (out += chunk.toString()));
+		proc.stderr?.on('data', (chunk: Buffer) => {
+			out = (out + chunk.toString()).slice(-65536);
+		});
 		proc.on('error', () => resolve(out));
 		proc.on('close', () => resolve(out));
 	});
@@ -98,13 +102,13 @@ export function variantDimensions(width: number, height: number, target: number)
 function variantBitrate(sourceBitrate: number, sourceQuality: number, target: number) {
 	const cap = BITRATE_CAPS[target] ?? 1000;
 	if (sourceBitrate <= 0) {
-		const audio = Math.min(96, Math.max(16, Math.round(cap * 0.12)));
-		return { video: Math.max(24, cap - audio), audio };
+		const audio = Math.min(192, Math.max(96, Math.round(cap * 0.08)));
+		return { video: Math.max(200, cap - audio), audio };
 	}
 	const ratio = sourceQuality > 0 ? Math.min(1, target / sourceQuality) : 0.5;
-	const total = Math.max(30, Math.min(cap, Math.round(sourceBitrate * (0.35 + 0.45 * ratio))));
-	const audio = Math.max(16, Math.min(96, Math.round(Math.min(total * 0.2, 96))));
-	return { video: Math.max(20, total - audio), audio };
+	const total = Math.max(300, Math.min(cap, Math.round(sourceBitrate * (0.35 + 0.45 * ratio))));
+	const audio = Math.max(96, Math.min(192, Math.round(Math.min(total * 0.12, 192))));
+	return { video: Math.max(200, total - audio), audio };
 }
 
 /**
@@ -145,7 +149,7 @@ export async function readMediaInfo(videoUrl: string): Promise<MediaInfo> {
 	const compatible =
 		videoCodec === 'h264' &&
 		(!audioCodec || audioCodec === 'aac' || audioCodec === 'mp3') &&
-		(container.includes('mp4') || container.includes('mov') || container.includes('matroska'));
+		(container.includes('mp4') || container.includes('mov'));
 	// Only a full, high-quality stereo soundtrack counts as music — not a voice
 	// track or a short sound effect (those are usually mono / low bitrate / short).
 	const stereo = /stereo|5\.1|surround/i.test(audioLine);
@@ -186,11 +190,13 @@ export async function ensureBrowserCompatible(
 		await runFfmpeg([
 			'-i', source,
 			'-c:v', 'libx264',
-			'-preset', 'medium',
-			'-crf', '20',
+			'-preset', 'slow',
+			'-crf', '16',
+			'-profile:v', 'high',
 			'-pix_fmt', 'yuv420p',
 			'-c:a', 'aac',
-			'-b:a', '128k',
+			'-b:a', '192k',
+			'-tag:v', 'avc1',
 			'-movflags', '+faststart',
 			output
 		]);
@@ -253,14 +259,15 @@ export async function createQualityVariants(videoId: string, videoUrl: string, i
 				'-i', source,
 				'-vf', `scale=${width}:${height}:flags=lanczos,setsar=1`,
 				'-c:v', 'libx264',
-				'-preset', 'medium',
+				'-preset', 'slow',
 				'-b:v', `${video}k`,
 				'-maxrate', `${Math.round(video * 1.15)}k`,
 				'-bufsize', `${Math.round(video * 2)}k`,
-				'-profile:v', 'main',
+				'-profile:v', target >= 1080 ? 'high' : 'main',
 				'-pix_fmt', 'yuv420p',
 				'-c:a', 'aac',
 				'-b:a', `${audio}k`,
+				'-tag:v', 'avc1',
 				'-movflags', '+faststart',
 				output
 			]);

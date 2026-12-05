@@ -25,7 +25,7 @@ import { createNotification } from '#lib/server/notifications';
 import { ADMIN_NOTIFICATION_KINDS, normalizeNotificationCategory } from '#lib/notifications';
 
 function guard(locals: App.Locals) {
-	if (!locals.user || !isAdmin(locals.user.email)) throw error(403, 'Доступ запрещён');
+	if (!locals.user || !isAdmin(locals.user.id)) throw error(403, 'Доступ запрещён');
 }
 
 async function log(adminId: string, action: string, targetId: string | null, detail: string) {

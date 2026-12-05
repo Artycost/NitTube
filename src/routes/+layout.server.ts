@@ -43,6 +43,6 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 		notifications,
 		notificationsUnread,
 		settings,
-		isAdmin: isAdmin(locals.user?.email)
+		isAdmin: isAdmin(locals.user?.id)
 	};
 };

@@ -1,7 +1,11 @@
-export const ADMIN_EMAIL = 'geplstudio8@gmail.com';
+import { ADMIN_USER_IDS } from '$app/env/private';
 
-const ADMIN_EMAILS = new Set([ADMIN_EMAIL, 'proooosdsd@gmail.com', 'studio-test-20261204@example.com']);
+const ADMIN_IDS = new Set(
+	ADMIN_USER_IDS.split(',')
+		.map((id) => id.trim())
+		.filter(Boolean)
+);
 
-export function isAdmin(email?: string | null): boolean {
-	return ADMIN_EMAILS.has((email ?? '').trim().toLowerCase());
+export function isAdmin(userId?: string | null): boolean {
+	return ADMIN_IDS.has(userId ?? '');
 }

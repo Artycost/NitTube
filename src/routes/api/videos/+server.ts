@@ -28,16 +28,50 @@ const CATEGORIES = new Set([
 	'Новости',
 	'Другое'
 ]);
+const MAX_UPLOAD_REQUEST_SIZE = MAX_VIDEO_SIZE + MAX_IMAGE_SIZE + 1024 * 1024;
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) throw error(401, 'Требуется авторизация');
+
+	const contentLengthHeader = request.headers.get('content-length');
+	const contentLength = contentLengthHeader === null ? null : Number(contentLengthHeader);
+	if (contentLength !== null && (!Number.isFinite(contentLength) || contentLength > MAX_UPLOAD_REQUEST_SIZE)) {
+		throw error(413, 'Запрос превышает допустимый размер');
+	}
 
 	const ban = await isBanned(locals.user.id);
 	if (ban.banned) {
 		throw error(403, `Загрузка запрещена: блокировка ещё ${ban.daysLeft} дн. Причина: ${ban.reason}`);
 	}
 
-	const form = await request.formData();
+	let receivedBytes = 0;
+	let tooLarge = false;
+	const limitedBody = request.body?.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				receivedBytes += chunk.byteLength;
+				if (receivedBytes > MAX_UPLOAD_REQUEST_SIZE) {
+					tooLarge = true;
+					controller.error(new Error('UPLOAD_SIZE_LIMIT'));
+					return;
+				}
+				controller.enqueue(chunk);
+			}
+		})
+	);
+	const boundedRequest = new Request(request.url, {
+		method: request.method,
+		headers: request.headers,
+		body: limitedBody,
+		duplex: 'half'
+	} as RequestInit);
+	let form: FormData;
+	try {
+		form = await boundedRequest.formData();
+	} catch {
+		if (tooLarge) throw error(413, 'Запрос превышает допустимый размер');
+		throw error(400, 'Некорректный запрос загрузки');
+	}
 	const file = form.get('video');
 
 	if (!(file instanceof File) || file.size === 0) throw error(400, 'Выберите видеофайл');
