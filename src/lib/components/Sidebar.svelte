@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { fly } from 'svelte/transition';
+	import { fly, slide } from 'svelte/transition';
 	import { uiStore } from '#lib/stores/ui.svelte';
 	import type { ChannelSummary, SessionUser } from '#lib/types';
 	import Icon from './Icon.svelte';
@@ -51,6 +51,15 @@
 				<ShortsLogo size={18} />
 				<span class={collapsed ? 'leading-none' : ''}>Shorts</span>
 			</a>
+			<a
+				href="/music"
+				class="nav-item music-nav {isActive('/music') ? 'nav-item-active' : ''} {collapsed ? 'flex-col justify-center gap-1 px-0 py-3 text-[10px]' : ''}"
+				title={collapsed ? 'VueTube Music (Beta)' : undefined}
+			>
+				<Icon name="music" size={24} />
+				<span class={collapsed ? 'leading-none' : ''}>{collapsed ? 'Music' : 'VueTube Music'}</span>
+				{#if !collapsed}<span class="music-beta">Beta</span>{/if}
+			</a>
 			{#if user}
 				<a
 					href="/studio/analytics"
@@ -91,10 +100,16 @@
 		</nav>
 
 		{#if !collapsed}
-			<button class="side-expand" onclick={() => (subscriptionsExpanded = !subscriptionsExpanded)}>
+			<button class="side-expand" class:expanded={subscriptionsExpanded} onclick={() => (subscriptionsExpanded = !subscriptionsExpanded)} aria-expanded={subscriptionsExpanded}>
 				<span>{subscriptionsExpanded ? 'Свернуть' : 'Развернуть'}</span>
-				<Icon name={subscriptionsExpanded ? 'chevronUp' : 'chevronDown'} size={15} />
+				<span class="expand-icon"><Icon name="chevronDown" size={15} /></span>
 			</button>
+			{#if subscriptionsExpanded && subscriptions.length === 0}
+				<div class="side-empty" transition:slide={{ duration: 220 }}>
+					<p>Пока нет авторов в подписках</p>
+					<a href="/">Найти интересные каналы</a>
+				</div>
+			{/if}
 		{/if}
 
 		<div class="side-divider"></div>
@@ -233,4 +248,14 @@
 		transition: background-color 0.18s ease, color 0.18s ease;
 	}
 	.side-expand:hover { background: rgb(255 255 255 / 0.06); color: var(--text); }
+	.expand-icon { display: inline-flex; transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+	.side-expand.expanded .expand-icon { transform: rotate(180deg); }
+	.side-sub { animation: subscription-enter 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+	.side-empty { margin: 2px 8px 4px; padding: 10px 11px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-elevated); }
+	.side-empty p { color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
+	.side-empty a { display: inline-flex; margin-top: 7px; color: var(--text); font-size: 11px; font-weight: 700; }
+	.side-empty a:hover { color: var(--accent); }
+	.music-beta { margin-left: auto; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 6px; color: var(--text-tertiary); font-size: 9px; font-weight: 800; letter-spacing: 0.04em; }
+	@keyframes subscription-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+	@media (prefers-reduced-motion: reduce) { .expand-icon, .side-sub { animation: none; transition: none; } }
 </style>

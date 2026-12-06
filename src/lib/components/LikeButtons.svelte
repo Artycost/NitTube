@@ -21,6 +21,8 @@
 	let dislikes = $state(initialDislikes);
 	let reaction = $state(initialReaction);
 	let loading = $state(false);
+	let likePulse = $state(false);
+	let likePulseTimer: ReturnType<typeof setTimeout> | undefined;
 
 	$effect(() => {
 		likes = initialLikes;
@@ -44,6 +46,11 @@
 		if (next === 1) likes += 1;
 		if (next === -1) dislikes += 1;
 		reaction = next;
+		if (next === 1) {
+			likePulse = true;
+			clearTimeout(likePulseTimer);
+			likePulseTimer = setTimeout(() => (likePulse = false), 560);
+		}
 
 		try {
 			const response = await fetch(`/api/videos/${videoId}/reaction`, {
@@ -69,13 +76,13 @@
 
 <div class="flex h-9 items-center overflow-hidden rounded-full bg-(--bg-hover)">
 	<button
-		class="flex h-full items-center gap-2 px-3.5 text-[13px] font-semibold transition hover:bg-(--bg-active)"
+		class="reaction-button flex h-full items-center gap-2 px-3.5 text-[13px] font-semibold transition hover:bg-(--bg-active)"
 		class:text-(--accent)={reaction === 1}
 		onclick={() => react(1)}
 		aria-label="Нравится"
 		aria-pressed={reaction === 1}
 	>
-		<Icon name="thumbUp" size={18} filled={reaction === 1} />
+		<span class="reaction-icon" class:like-pulse={likePulse}><Icon name="thumbUp" size={18} filled={reaction === 1} /></span>
 		<span class="tabular-nums">{formatCompact(likes)}</span>
 	</button>
 	<div class="h-5 w-px bg-(--border-strong)"></div>
@@ -89,3 +96,10 @@
 		<Icon name="thumbDown" size={18} filled={reaction === -1} />
 	</button>
 </div>
+
+<style>
+	.reaction-icon { display: inline-flex; transform-origin: 50% 70%; }
+	.reaction-icon.like-pulse { animation: like-pulse 520ms cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+	@keyframes like-pulse { 0% { transform: scale(1); } 38% { transform: scale(1.42) rotate(-8deg); } 68% { transform: scale(0.88) rotate(4deg); } 100% { transform: scale(1); } }
+	@media (prefers-reduced-motion: reduce) { .reaction-icon.like-pulse { animation: none; } }
+</style>

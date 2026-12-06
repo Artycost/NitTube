@@ -4,6 +4,7 @@
 	import { searchStore } from '#lib/stores/search.svelte';
 	import Icon from './Icon.svelte';
 	import Avatar from './Avatar.svelte';
+	import VoiceSearchButton from './VoiceSearchButton.svelte';
 
 	type VideoResult = { id: string; title: string; thumbnail: string | null; channel: string; views: number };
 	type ChannelResult = { id: string; name: string; image: string | null };
@@ -92,6 +93,7 @@
 					aria-label="Поиск"
 					autocomplete="off"
 				/>
+				<VoiceSearchButton bind:value={query} />
 				<button type="button" class="icon-btn !h-8 !w-8" onclick={close} aria-label="Закрыть">
 					<Icon name="x" size={18} />
 				</button>

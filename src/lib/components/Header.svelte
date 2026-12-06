@@ -9,6 +9,7 @@
 	import { buildNotificationRooms, type InboxNotification } from '#lib/notifications';
 	import Logo from './Logo.svelte';
 	import Icon from './Icon.svelte';
+	import VoiceSearchButton from './VoiceSearchButton.svelte';
 	import Avatar from './Avatar.svelte';
 	import VerifiedBadge from './VerifiedBadge.svelte';
 
@@ -123,12 +124,12 @@
 			</a>
 		</div>
 
-		<div class="mx-auto hidden w-full max-w-[600px] items-center gap-2 px-4 md:flex 2xl:max-w-[780px]">
-			<div class="relative w-full" use:clickOutside={() => (suggestOpen = false)}>
-				<form action="/results" method="GET" class="flex h-10 w-full" onsubmit={() => (suggestOpen = false)}>
+		<div class="search-shell absolute top-1/2 left-1/2 z-10 hidden -translate-x-1/2 -translate-y-1/2 items-center md:flex">
+			<div class="relative flex w-full items-center gap-3" use:clickOutside={() => (suggestOpen = false)}>
+				<form action="/results" method="GET" class="flex h-10 min-w-0 flex-1" onsubmit={() => (suggestOpen = false)}>
 				<div class="relative flex-1">
 					<span class="absolute top-1/2 left-3.5 -translate-y-1/2 text-(--text-tertiary)">
-						<Icon name="search" size={18} />
+						<Icon name="search" size={20} strokeWidth={2.1} />
 					</span>
 					<input
 						bind:this={searchInput}
@@ -157,6 +158,7 @@
 					<Icon name="search" size={20} />
 				</button>
 			</form>
+			<VoiceSearchButton bind:value={query} />
 
 			{#if suggestOpen && (suggestions.videos.length > 0 || suggestions.channels.length > 0)}
 				<div class="menu-panel top-[calc(100%+8px)] right-0 left-0 max-h-[420px] overflow-y-auto" transition:fly={{ y: -6, duration: 140 }}>
@@ -431,3 +433,8 @@
 		</div>
 	</div>
 </header>
+
+<style>
+	.search-shell { width: min(calc(100% - 480px), 760px); }
+	@media (max-width: 900px) { .search-shell { width: calc(100% - 400px); } }
+</style>

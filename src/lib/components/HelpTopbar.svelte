@@ -37,5 +37,13 @@
 	.top-link, .back-site { display: inline-flex; align-items: center; gap: 6px; border-radius: 11px; padding: 8px 12px; font-size: 12px; font-weight: 700; color: var(--text-secondary); transition: all 0.18s ease; }
 	.top-link:hover, .back-site:hover { background: rgb(255 255 255 / 0.07); color: #fff; }
 	.back-site { background: rgb(255 255 255 / 0.07); }
+	:global(.light) .help-topbar { background: rgb(255 255 255 / 0.82); box-shadow: 0 8px 28px -22px rgb(24 35 58 / 0.4); border-bottom: 1px solid var(--border); }
+	:global(.light) .brand-mark { color: var(--text); }
+	:global(.light) .brand-divider { background: var(--border); }
+	:global(.light) .top-link,
+	:global(.light) .back-site { color: var(--text-secondary); }
+	:global(.light) .top-link:hover,
+	:global(.light) .back-site:hover { background: #edf0f6; color: var(--text); }
+	:global(.light) .back-site { background: #f0f2f7; }
 	@media (max-width: 560px) { .top-link { display: none; } }
 </style>

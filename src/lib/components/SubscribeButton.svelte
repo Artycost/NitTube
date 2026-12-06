@@ -22,6 +22,8 @@
 	let subscribed = $state(initialSubscribed);
 	let count = $state(initialCount);
 	let loading = $state(false);
+	let subscribePulse = $state(false);
+	let subscribePulseTimer: ReturnType<typeof setTimeout> | undefined;
 
 	$effect(() => {
 		subscribed = initialSubscribed;
@@ -40,6 +42,9 @@
 		const next = !subscribed;
 		subscribed = next;
 		count = Math.max(0, count + (next ? 1 : -1));
+		subscribePulse = true;
+		clearTimeout(subscribePulseTimer);
+		subscribePulseTimer = setTimeout(() => (subscribePulse = false), 560);
 
 		try {
 			const response = await fetch(`/api/channels/${channelId}/subscribe`, {
@@ -66,7 +71,8 @@
 </script>
 
 <button
-	class="{subscribed ? 'btn-secondary' : 'btn-primary'} h-9 gap-2 px-4 text-[13px]"
+	class="subscribe-button {subscribed ? 'btn-secondary' : 'btn-primary'} h-9 gap-2 px-4 text-[13px]"
+	class:subscribe-pulse={subscribePulse}
 	onclick={toggle}
 	disabled={loading}
 	aria-pressed={subscribed}
@@ -77,3 +83,11 @@
 		<span class="text-xs font-medium opacity-70">{formatCompact(count)}</span>
 	{/if}
 </button>
+
+<style>
+	.subscribe-button { transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2), background-color 180ms ease, color 180ms ease; }
+	.subscribe-button:active { transform: scale(0.96); }
+	.subscribe-button.subscribe-pulse { animation: subscribe-pulse 500ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+	@keyframes subscribe-pulse { 0% { transform: scale(1); } 42% { transform: scale(1.07); } 75% { transform: scale(0.98); } 100% { transform: scale(1); } }
+	@media (prefers-reduced-motion: reduce) { .subscribe-button { transition: none; } .subscribe-button.subscribe-pulse { animation: none; } }
+</style>

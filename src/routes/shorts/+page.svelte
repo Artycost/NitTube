@@ -62,6 +62,8 @@
 	let liked = $state(false);
 	let disliked = $state(false);
 	let likeBurst = $state(false);
+	let centerLikeBurst = $state(false);
+	let subscribePulse = $state(false);
 	let reposted = $state(false);
 	let sheet = $state<'share' | 'repost' | null>(null);
 	let likeCount = $state(0);
@@ -95,6 +97,7 @@
 			fetch(`/api/videos/${current.id}/view`, { method: 'POST' }).catch(() => {});
 		}
 		liked = false;
+		centerLikeBurst = false;
 		commentsOpen = false;
 		comments = [];
 		likeCount = current.likeCount;
@@ -386,6 +389,8 @@
 		const next = !subscribed;
 		subscribeLoading = true;
 		subscribed = next;
+		subscribePulse = next;
+		if (next) setTimeout(() => (subscribePulse = false), 520);
 		subscriberCount = Math.max(0, subscriberCount + (next ? 1 : -1));
 		try {
 			const res = await fetch(`/api/channels/${current.user.id}/subscribe`, {
@@ -532,7 +537,9 @@
 		likeCount += nextLiked ? 1 : -1;
 		if (nextLiked) {
 			likeBurst = true;
+			centerLikeBurst = true;
 			setTimeout(() => (likeBurst = false), 900);
+			setTimeout(() => (centerLikeBurst = false), 760);
 		}
 		fetch(`/api/videos/${current.id}/reaction`, {
 			method: 'POST',
@@ -740,6 +747,12 @@
 				onclick={togglePlay}
 			></video>
 
+			{#if centerLikeBurst}
+				<div class="short-like-center" aria-hidden="true">
+					<ShortIcon name="heart" size={82} active />
+				</div>
+			{/if}
+
 			<div class="absolute inset-x-2 top-2 z-20 flex items-center justify-between gap-2">
 				<div class="flex items-center gap-1.5">
 					<button class="short-back md:hidden" onclick={() => (index > 0 ? prev() : window.history.back())} aria-label="Назад">
@@ -852,6 +865,7 @@
 						<button
 							class="bottom-subscribe pointer-events-auto"
 							class:subscribed
+							class:subscribe-pulse={subscribePulse}
 							onclick={toggleSubscribe}
 							disabled={subscribeLoading}
 							aria-label={subscribed ? 'Отписаться' : 'Подписаться'}
@@ -904,7 +918,7 @@
 		{#key current.id}
 		<div class="short-actions mb-8 flex shrink-0 flex-col items-center gap-5 self-end">
 			{#if user && !isOwn}
-				<button class="short-action short-avatar-sub md:hidden" onclick={toggleSubscribe} disabled={subscribeLoading} aria-label={subscribed ? 'Отписаться' : 'Подписаться'}>
+				<button class="short-action short-avatar-sub md:hidden" class:subscribe-pulse={subscribePulse} onclick={toggleSubscribe} disabled={subscribeLoading} aria-label={subscribed ? 'Отписаться' : 'Подписаться'}>
 					<span class="avatar-wrap">
 						<Avatar name={current.user.name} image={current.user.image} id={current.user.id} size={48} />
 						<span class="avatar-plus"><ShortIcon name={subscribed ? 'check' : 'plus'} size={14} /></span>
@@ -1220,6 +1234,10 @@
 	}
 	.bottom-subscribe:hover { transform: scale(1.04); background: #fff; }
 	.bottom-subscribe.subscribed { background: rgb(255 255 255 / 0.16); color: #fff; }
+	.bottom-subscribe.subscribe-pulse { animation: subscribe-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+	.short-like-center { position: absolute; top: 50%; left: 50%; z-index: 10; display: flex; color: #fe2c55; filter: drop-shadow(0 8px 28px rgb(0 0 0 / 0.55)); pointer-events: none; animation: center-heart 760ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+	@keyframes center-heart { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2) rotate(-16deg); } 28% { opacity: 1; transform: translate(-50%, -50%) scale(1.12) rotate(5deg); } 55% { opacity: 1; transform: translate(-50%, -50%) scale(0.96) rotate(0); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.3) rotate(0); } }
+	@keyframes subscribe-pop { 0% { transform: scale(1); } 42% { transform: scale(1.12); } 100% { transform: scale(1); } }
 	.short-action {
 		display: inline-flex;
 		flex-direction: column;
@@ -1462,6 +1480,8 @@
 	}
 
 	.short-avatar-sub:active .avatar-plus { transform: scale(0.86); }
+	.short-avatar-sub.subscribe-pulse .avatar-plus { animation: subscribe-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+	@media (prefers-reduced-motion: reduce) { .short-like-center, .subscribe-pulse, .short-avatar-sub.subscribe-pulse .avatar-plus { animation: none !important; } }
 
 	.short-avatar-sub { margin-bottom: 2px; }
 

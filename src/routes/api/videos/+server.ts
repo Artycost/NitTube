@@ -6,6 +6,7 @@ import { deleteUpload, MAX_IMAGE_SIZE, MAX_VIDEO_SIZE, saveUpload } from '#lib/s
 import { banFor7Days, isBanned, moderateText } from '#lib/server/moderation';
 import { createQualityVariants, ensureBrowserCompatible, extractEmbeddedSubtitles, readMediaInfo } from '#lib/server/transcode';
 import { transcribeSubtitles } from '#lib/server/subtitles';
+import { inspectVideoForExplicitContent, VideoSafetyError } from '#lib/server/video-safety';
 import { checkAutoClaim } from '#lib/server/copyright';
 import { getSubscriberCount } from '#lib/server/queries';
 import { findLinks, LINKS_MIN_SUBSCRIBERS } from '#lib/utils/links';
@@ -153,6 +154,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const id = randomUUID();
 		// The client cannot be trusted to label quality: probe the file itself.
 		let media = await readMediaInfo(uploadedVideoUrl);
+		await inspectVideoForExplicitContent(uploadedVideoUrl, media.duration);
 		// Check browser compatibility and convert to H.264/AAC when necessary.
 		const compatible = await ensureBrowserCompatible(id, uploadedVideoUrl, media);
 		const playbackUrl = compatible.url;
@@ -187,6 +189,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	} catch (cause) {
 		await deleteUpload(videoUrl);
 		await deleteUpload(thumbUrl);
+		if (cause instanceof VideoSafetyError) throw error(cause.status, cause.message);
 		console.error('upload failed', cause);
 		throw error(500, 'Не удалось сохранить видео');
 	}
