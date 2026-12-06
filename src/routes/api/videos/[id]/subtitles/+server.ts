@@ -2,11 +2,13 @@ import { error, json } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { RequestHandler } from './$types';
+import { requireVideoAccess } from '#lib/server/video-access';
 import { db } from '#lib/server/db';
 import { videos } from '#lib/server/db/schema';
 import { findSubtitlePath, subtitlePath } from '#lib/server/files';
 
-export const GET: RequestHandler = async ({ params, setHeaders }) => {
+export const GET: RequestHandler = async ({ locals, params, setHeaders }) => {
+	await requireVideoAccess(params.id, locals.user?.id);
 	const [video] = await db
 		.select({ id: videos.id, videoUrl: videos.videoUrl })
 		.from(videos)
@@ -28,7 +30,7 @@ export const GET: RequestHandler = async ({ params, setHeaders }) => {
 
 	setHeaders({
 		'content-type': 'text/vtt; charset=utf-8',
-		'cache-control': 'public, max-age=60',
+		'cache-control': 'private, no-store',
 		'x-vuetube-subtitles': found ? 'found' : 'none'
 	});
 	return new Response(body);

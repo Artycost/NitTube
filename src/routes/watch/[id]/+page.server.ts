@@ -5,6 +5,7 @@ import type { PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { streams } from '#lib/server/db/schema';
 import { user } from '#lib/server/db/auth.schema';
+import { requireVideoAccess } from '#lib/server/video-access';
 import { getUserSettings, isPrivateAccount } from '#lib/server/settings';
 import {
 	getComments,
@@ -49,6 +50,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 	const video = await getVideo(params.id);
 	if (!video) throw error(404, 'Видео не найдено');
+	await requireVideoAccess(video.id, locals.user?.id);
 	if (video.isShort) throw redirect(303, `/shorts?v=${video.id}`);
 
 	const isOwner = locals.user?.id === video.userId;

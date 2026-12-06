@@ -10,10 +10,13 @@ import { getUserSettings } from '#lib/server/settings';
 import { isBanned, moderateText } from '#lib/server/moderation';
 import { createNotification } from '#lib/server/notifications';
 import type { RequestHandler } from './$types';
+import { requireVideoAccess } from '#lib/server/video-access';
 
 import { getComments } from '#lib/server/queries';
 
-export const GET: RequestHandler = async ({ params, locals }) => {
+export const GET: RequestHandler = async ({ params, locals, setHeaders }) => {
+	await requireVideoAccess(params.id, locals.user?.id);
+	setHeaders({ 'cache-control': 'private, no-store' });
 	const comments = await getComments(params.id, locals.user?.id);
 	return json({ comments });
 };

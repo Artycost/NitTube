@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '#lib/server/db';
 import { comments, user, videos } from '#lib/server/db/schema';
 import type { RequestHandler } from './$types';
+import { requireVideoAccess } from '#lib/server/video-access';
 import { getComments } from '#lib/server/queries';
 
 async function loadComment(id: string) {
@@ -15,7 +16,9 @@ async function loadComment(id: string) {
 	return row;
 }
 
-export const GET: RequestHandler = async ({ params, locals }) => {
+export const GET: RequestHandler = async ({ params, locals, setHeaders }) => {
+	await requireVideoAccess(params.id, locals.user?.id);
+	setHeaders({ 'cache-control': 'private, no-store' });
 	const list = await getComments(params.id, locals.user?.id);
 	return json({ comments: list });
 };

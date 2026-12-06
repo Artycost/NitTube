@@ -64,7 +64,10 @@ function extractFrames(source: string, directory: string, interval: number): Pro
 		child.once('error', reject);
 		child.once('close', (code) => {
 			if (code === 0) resolve();
-			else reject(new VideoSafetyError(400, stderr || 'Не удалось прочитать видеокадры.'));
+			else {
+				console.error('Video frame extraction failed', { code, stderr });
+				reject(new VideoSafetyError(400, 'Не удалось прочитать видео. Проверьте файл и повторите загрузку.'));
+			}
 		});
 	});
 }

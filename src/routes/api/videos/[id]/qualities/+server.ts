@@ -1,11 +1,14 @@
 import { error, json } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
+import { requireVideoAccess } from '#lib/server/video-access';
 import { db } from '#lib/server/db';
 import { videoFiles, videos } from '#lib/server/db/schema';
 import { qualityHeight, qualityLabel } from '#lib/utils/videoQuality';
 
-export const GET: RequestHandler = async ({ params }) => {
+export const GET: RequestHandler = async ({ locals, params, setHeaders }) => {
+	setHeaders({ 'cache-control': 'private, no-store' });
+	await requireVideoAccess(params.id, locals.user?.id);
 	const [video] = await db
 		.select({
 			id: videos.id,

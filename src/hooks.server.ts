@@ -25,7 +25,16 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 			.catch(() => {});
 	}
 
-	return svelteKitHandler({ event, resolve, auth, building });
+	const response = await svelteKitHandler({ event, resolve, auth, building });
+	const secured = new Response(response.body, response);
+	secured.headers.set('X-Frame-Options', 'DENY');
+	const csp = secured.headers.get('Content-Security-Policy');
+	secured.headers.set('Content-Security-Policy', csp ? `${csp}; frame-ancestors 'none'` : "frame-ancestors 'none'");
+	secured.headers.set('X-Content-Type-Options', 'nosniff');
+	if (path.startsWith('/media/') || path.startsWith('/api/videos/') || path.startsWith('/api/comments/') || path.startsWith('/watch/')) {
+		secured.headers.set('Cache-Control', 'private, no-store');
+	}
+	return secured;
 };
 
 export const handle: Handle = handleBetterAuth;
