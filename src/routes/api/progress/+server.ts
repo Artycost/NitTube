@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { watchHistory } from '#lib/server/db/schema';
-import { addWatchTime } from '#lib/server/analytics';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -45,11 +44,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			});
 	} catch {
 		throw error(400, 'Не удалось сохранить прогресс');
-	}
-
-	const watchedDelta = progress - (previous?.progress ?? 0);
-	if (watchedDelta > 0) {
-		await addWatchTime(videoId, locals.user.id, watchedDelta);
 	}
 
 	return json({ ok: true });

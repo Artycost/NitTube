@@ -10,7 +10,7 @@
 	} = $props();
 </script>
 
-<span class="badge group" style="--badge-size:{size}px" tabindex="0" role="img" aria-label={label}>
+<span class="badge group" style="--badge-size:{size}px" role="img" aria-label={label}>
 	<span class="disc" class:creator>
 		<svg viewBox="0 0 24 24" aria-hidden="true">
 			<path d="M6.5 12.5l3.6 3.6 7.4-8" />
@@ -39,9 +39,9 @@
 		width: 100%;
 		height: 100%;
 		border-radius: 999px;
-		background: var(--text);
-		color: var(--bg);
-		box-shadow: 0 0 0 2px var(--bg), 0 2px 8px rgb(0 0 0 / 0.35);
+		background: #3986e9;
+		color: #fff;
+		box-shadow: 0 1px 5px rgb(0 0 0 / 0.28);
 		transform-origin: center;
 		animation: badge-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
 		transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease;
@@ -50,7 +50,7 @@
 	.disc.creator {
 		background: var(--bg-active);
 		color: var(--text);
-		box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--border-strong);
+		box-shadow: 0 1px 5px rgb(0 0 0 / 0.28);
 	}
 
 	.disc svg {
@@ -70,16 +70,23 @@
 
 	.tip {
 		position: absolute;
-		bottom: calc(100% + 8px);
+		bottom: calc(100% + 10px);
 		left: 50%;
 		z-index: 80;
+		width: max-content;
+		max-width: min(280px, calc(100vw - 24px));
 		white-space: nowrap;
-		border-radius: 9px;
+		border-radius: 10px;
 		background: var(--bg-elevated);
 		color: var(--text);
-		padding: 6px 10px;
-		font-size: 11px;
-		font-weight: 600;
+		padding: 9px 12px;
+		font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+		font-size: 13px;
+		font-weight: 500;
+		line-height: 1.35;
+		letter-spacing: normal;
+		text-transform: none;
+		text-align: center;
 		box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.8);
 		opacity: 0;
 		transform: translateX(-50%) translateY(4px) scale(0.96);

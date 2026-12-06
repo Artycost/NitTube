@@ -5,6 +5,7 @@
 	import type { ChannelSummary, SessionUser } from '#lib/types';
 	import Icon from './Icon.svelte';
 	import Avatar from './Avatar.svelte';
+	import VerifiedBadge from './VerifiedBadge.svelte';
 	import ShortsLogo from './ShortsLogo.svelte';
 
 	let {
@@ -93,6 +94,7 @@
 					<Avatar name={channel.name} image={channel.image} id={channel.id} size={collapsed ? 26 : 24} />
 					{#if !collapsed}
 						<span class="min-w-0 flex-1 truncate">{channel.name}</span>
+						{#if channel.verified}<VerifiedBadge size={12} label="Подтверждённый канал" />{/if}
 						<span class="side-dot"></span>
 					{/if}
 				</a>

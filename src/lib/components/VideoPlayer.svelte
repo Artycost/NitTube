@@ -92,6 +92,10 @@
 	let hideTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastSaved = 0;
 	let resumed = false;
+	let viewSessionId = '';
+	let lastTelemetryTime = 0;
+	let pendingWatchedSeconds = 0;
+	let lastTelemetrySentAt = 0;
 
 	// Real audio processing chain (Web Audio API)
 	let audioCtx: AudioContext | null = null;
@@ -284,6 +288,7 @@
 	}
 
 	onMount(() => {
+		viewSessionId = crypto.randomUUID();
 		if (!live) return;
 		let destroyed = false;
 		let hls: { destroy: () => void } | undefined;
@@ -542,6 +547,16 @@
 		timeRaf = requestAnimationFrame(tickDisplayTime);
 	}
 
+	function startViewSession() {
+		if (!viewSessionId || live) return;
+		fetch('/api/analytics/view-session', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ videoId, sessionId: viewSessionId, seconds: 0, source: 'watch' }),
+			keepalive: true
+		}).catch(() => {});
+	}
+
 	async function onCanPlay() {
 		waiting = false;
 		if (videoEl) {
@@ -605,6 +620,12 @@
 
 	function onTimeUpdate() {
 		if (!videoEl) return;
+		const telemetryNow = videoEl.currentTime;
+		if (!videoEl.paused && !document.hidden && lastTelemetryTime > 0) {
+			const delta = telemetryNow - lastTelemetryTime;
+			if (delta > 0 && delta <= 1.5) pendingWatchedSeconds += delta;
+		}
+		lastTelemetryTime = telemetryNow;
 		currentTime = videoEl.currentTime;
 		displayTime = videoEl.currentTime;
 		playing = !videoEl.paused;
@@ -613,6 +634,17 @@
 		if (duration <= 0 && Number.isFinite(videoEl.duration)) duration = videoEl.duration;
 		if (videoEl.buffered.length > 0 && duration > 0) {
 			buffered = (videoEl.buffered.end(videoEl.buffered.length - 1) / duration) * 100;
+		}
+		if (pendingWatchedSeconds >= 10 && Date.now() - lastTelemetrySentAt >= 9000) {
+			const seconds = Math.floor(pendingWatchedSeconds);
+			pendingWatchedSeconds -= seconds;
+			lastTelemetrySentAt = Date.now();
+			fetch('/api/analytics/view-session', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ videoId, sessionId: viewSessionId, seconds, source: 'watch' }),
+				keepalive: true
+			}).catch(() => {});
 		}
 		if (videoEl.currentTime - lastSaved > 10) {
 			lastSaved = videoEl.currentTime;
@@ -915,6 +947,7 @@
 			playing = true;
 			ended = false;
 			waiting = false;
+			startViewSession();
 			startTimeLoop();
 			wakeControls();
 			announce('Воспроизведение');

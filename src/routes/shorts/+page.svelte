@@ -37,8 +37,11 @@
 		data.shorts.filter((s) => !hiddenIds.includes(s.id) && !hiddenChannels.includes(s.user.id))
 	);
 	const current = $derived(visibleShorts[index]);
-	const trackedShorts = new Set<string>();
 	let videoEl = $state<HTMLVideoElement>();
+	let viewSessionId = '';
+	let lastTelemetryTime = 0;
+	let pendingWatchedSeconds = 0;
+	let lastTelemetrySentAt = 0;
 	let frameEl = $state<HTMLDivElement>();
 	let direction = $state(1);
 	let touchStartY = $state(0);
@@ -51,7 +54,7 @@
 	let dragSettling = $state(false);
 	let suppressClick = $state(false);
 	let commentsOpen = $state(false);
-	let comments = $state<{ id: string; content: string; createdAt: string; likeCount: number; user: { name: string; image: string | null; id: string; verified?: boolean; creator?: boolean }; pinned?: boolean; replies: { id: string; content: string; createdAt: string; user: { name: string; image: string | null; id: string } }[] }[]>([]);
+	let comments = $state<{ id: string; content: string; createdAt: string; likeCount: number; user: { name: string; image: string | null; id: string; verified?: boolean; creator?: boolean }; pinned?: boolean; replies: { id: string; content: string; createdAt: string; user: { name: string; image: string | null; id: string; verified?: boolean } }[] }[]>([]);
 	let commentText = $state('');
 	let replyTo = $state<string | null>(null);
 	let replyText = $state('');
@@ -92,10 +95,16 @@
 
 	$effect(() => {
 		if (!current) return;
-		if (!trackedShorts.has(current.id)) {
-			trackedShorts.add(current.id);
-			fetch(`/api/videos/${current.id}/view`, { method: 'POST' }).catch(() => {});
-		}
+		viewSessionId = crypto.randomUUID();
+		lastTelemetryTime = 0;
+		pendingWatchedSeconds = 0;
+		lastTelemetrySentAt = 0;
+		fetch('/api/analytics/view-session', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ videoId: current.id, sessionId: viewSessionId, seconds: 0, source: 'short' }),
+			keepalive: true
+		}).catch(() => {});
 		liked = false;
 		centerLikeBurst = false;
 		commentsOpen = false;
@@ -353,8 +362,25 @@
 
 	function onTimeUpdate() {
 		if (!videoEl || !videoEl.duration) return;
+		const now = videoEl.currentTime;
+		if (!videoEl.paused && !document.hidden && lastTelemetryTime > 0) {
+			const delta = now - lastTelemetryTime;
+			if (delta > 0 && delta <= 1.5) pendingWatchedSeconds += delta;
+		}
+		lastTelemetryTime = now;
 		shortTime = videoEl.currentTime;
 		progress = (videoEl.currentTime / videoEl.duration) * 100;
+		if (pendingWatchedSeconds >= 10 && Date.now() - lastTelemetrySentAt >= 9000 && current) {
+			const seconds = Math.floor(pendingWatchedSeconds);
+			pendingWatchedSeconds -= seconds;
+			lastTelemetrySentAt = Date.now();
+			fetch('/api/analytics/view-session', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ videoId: current.id, sessionId: viewSessionId, seconds, source: 'short' }),
+				keepalive: true
+			}).catch(() => {});
+		}
 	}
 
 	function onVideoMeta() {
@@ -861,6 +887,7 @@
 				<div class="mb-3 flex items-center gap-2.5">
 					<a href="/channel/{current.user.id}" class="pointer-events-auto"><Avatar name={current.user.name} image={current.user.image} id={current.user.id} size={34} /></a>
 					<a href="/channel/{current.user.id}" class="pointer-events-auto text-[13px] font-bold">@{current.user.name.toLowerCase().replace(/\s+/g, '')}</a>
+					{#if current.user.verified}<VerifiedBadge size={15} label="Подтверждённый канал" />{/if}
 					{#if user && !isOwn}
 						<button
 							class="bottom-subscribe pointer-events-auto"
@@ -1010,6 +1037,7 @@
 													<div class="min-w-0 flex-1">
 														<div class="flex flex-wrap items-center gap-x-1.5">
 															<a href="/channel/{reply.user.id}" class="text-[12px] font-bold">@{reply.user.name.toLowerCase().replace(/\s+/g, '')}</a>
+																	{#if reply.user.verified}<VerifiedBadge size={12} />{/if}
 															<span class="text-[10px] text-(--text-tertiary)">{timeAgo(reply.createdAt)}</span>
 														</div>
 														<p class="mt-1 text-[12px] leading-relaxed whitespace-pre-wrap">{reply.content}</p>

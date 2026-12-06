@@ -246,6 +246,25 @@ export const videoViews = sqliteTable(
 	]
 );
 
+export const viewSessions = sqliteTable(
+	'view_sessions',
+	{
+		id: text('id').primaryKey(),
+		videoId: text('video_id').notNull().references(() => videos.id, { onDelete: 'cascade' }),
+		viewerKey: text('viewer_key').notNull(),
+		viewerId: text('viewer_id').references(() => user.id, { onDelete: 'set null' }),
+		source: text('source').notNull().default('watch'),
+		watchedSeconds: integer('watched_seconds').notNull().default(0),
+		lastPingAt: integer('last_ping_at').notNull(),
+		viewEventId: text('view_event_id'),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`)
+	},
+	(table) => [
+		index('view_sessions_video_idx').on(table.videoId),
+		index('view_sessions_created_idx').on(table.createdAt)
+	]
+);
+
 // Платформенные уведомления: новости для всех (user_id = null) и адресные сообщения.
 export const notifications = sqliteTable(
 	'notifications',

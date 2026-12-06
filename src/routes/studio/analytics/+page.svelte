@@ -27,6 +27,7 @@
 	let feedbackText = $state('');
 	let sendingFeedback = $state(false);
 	let chartHover = $state<number | null>(null);
+	let chartMetric = $state<'views' | 'watchSeconds'>('views');
 
 	const tabs = [
 		{ id: 'overview', label: 'Обзор', icon: 'bar_chart' },
@@ -50,24 +51,32 @@
 	const summaryLabel = $derived(range === 0 ? 'за всё время' : `за ${range} дней`);
 
 	const series = $derived(m.daily);
-	const maxViews = $derived(Math.max(1, ...series.map((d) => d.views)));
-	const points = $derived(
-		series.map((d, i) => ({
-			...d,
-			x: series.length > 1 ? (i / (series.length - 1)) * 800 : 400,
-			y: 190 - (d.views / maxViews) * 155
-		}))
-	);
-	const linePath = $derived(smoothPath(points));
-	const areaPath = $derived(`${linePath} L800,190 L0,190 Z`);
-	const totalRangeViews = $derived(m.views);
+	const chartTotal = $derived(series.reduce((total, day) => total + day[chartMetric], 0));
+	const chartBuckets = $derived.by(() => {
+		const size = range === 90 ? 7 : range === 0 ? Math.max(1, Math.ceil(series.length / 24)) : 1;
+		const buckets: { start: string; end: string; views: number; watchSeconds: number }[] = [];
+		for (let i = 0; i < series.length; i += size) {
+			const days = series.slice(i, i + size);
+			buckets.push({
+				start: days[0].date,
+				end: days[days.length - 1].date,
+				views: days.reduce((total, day) => total + day.views, 0),
+				watchSeconds: days.reduce((total, day) => total + day.watchSeconds, 0)
+			});
+		}
+		return buckets;
+	});
+	const chartMax = $derived(Math.max(1, ...chartBuckets.map((bucket) => bucket[chartMetric])));
+	const chartScale = $derived(chartMax <= 1 ? 1 : Math.ceil(chartMax / 2) * 2);
+	const chartStep = $derived(730 / Math.max(1, chartBuckets.length));
+	const chartBarWidth = $derived(Math.min(42, Math.max(5, chartStep * 0.68)));
 	const topVideoMax = $derived(Math.max(1, ...m.videos.map((v) => v.views)));
 	const filteredVideos = $derived(
 		contentFilter === 'all'
 			? m.videos
 			: m.videos.filter((v) => (contentFilter === 'short' ? v.isShort : !v.isShort))
 	);
-	const hoverPoint = $derived(chartHover !== null ? points[chartHover] : null);
+	const hoverPoint = $derived(chartHover !== null ? chartBuckets[chartHover] : null);
 	const recentSubscribers = $derived(
 		range === 0
 			? analytics.recentSubscribers
@@ -108,24 +117,6 @@
 		}
 	]);
 
-	function smoothPath(input: { x: number; y: number }[]): string {
-		if (input.length === 0) return '';
-		if (input.length === 1) return `M${input[0].x},${input[0].y}`;
-		let path = `M${input[0].x.toFixed(1)},${input[0].y.toFixed(1)}`;
-		for (let i = 0; i < input.length - 1; i++) {
-			const p0 = input[i - 1] ?? input[i];
-			const p1 = input[i];
-			const p2 = input[i + 1];
-			const p3 = input[i + 2] ?? p2;
-			const cp1x = p1.x + (p2.x - p0.x) / 6;
-			const cp1y = p1.y + (p2.y - p0.y) / 6;
-			const cp2x = p2.x - (p3.x - p1.x) / 6;
-			const cp2y = p2.y - (p3.y - p1.y) / 6;
-			path += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
-		}
-		return path;
-	}
-
 	function change(current: number, previous: number | null): number | null {
 		if (previous === null) return null;
 		if (previous === 0) return current > 0 ? 100 : 0;
@@ -144,10 +135,10 @@
 	}
 
 	function onChartMove(event: PointerEvent) {
-		if (points.length === 0) return;
+		if (chartBuckets.length === 0) return;
 		const rect = (event.currentTarget as SVGRectElement).getBoundingClientRect();
-		const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-		chartHover = Math.round(ratio * (points.length - 1));
+		const ratio = Math.max(0, Math.min(0.999, (event.clientX - rect.left) / rect.width));
+		chartHover = Math.floor(ratio * chartBuckets.length);
 	}
 
 	function metaFor(value: string) {
@@ -481,29 +472,36 @@
 			</div>
 			<section class="studio-card mt-5">
 				<div class="mb-5 flex items-start justify-between gap-3">
-					<div><h2 class="font-display text-[17px] font-bold">Охват за период</h2><p class="mt-1 text-[12px] text-(--text-tertiary)">Просмотры по дням</p></div>
-					<span class="rounded-[10px] bg-(--bg-subtle) px-3 py-1.5 text-[12px] font-semibold text-(--text-secondary)">{formatCompact(totalRangeViews)}</span>
+					<div><h2 class="font-display text-[17px] font-bold">Динамика канала</h2><p class="mt-1 text-[12px] text-(--text-tertiary)">Просмотр подтверждается после 3–30 секунд воспроизведения, для Shorts порог не выше 10 секунд · график показывает подтверждённые сессии</p></div>
+					<div class="flex shrink-0 items-center gap-2">
+						<div class="studio-range">
+							<button class="studio-range-btn" class:active={chartMetric === 'views'} onclick={() => (chartMetric = 'views')}>Просмотры</button>
+							<button class="studio-range-btn" class:active={chartMetric === 'watchSeconds'} onclick={() => (chartMetric = 'watchSeconds')}>Время</button>
+						</div>
+						<span class="rounded-[10px] bg-(--bg-subtle) px-3 py-1.5 text-[12px] font-semibold text-(--text-secondary)">{chartMetric === 'views' ? formatCompact(chartTotal) : formatDuration(chartTotal)}</span>
+					</div>
 				</div>
-				{#if totalRangeViews > 0}
+				{#if chartTotal > 0}
 					<div class="chart-wrap">
-						<svg viewBox="0 0 800 210" preserveAspectRatio="none" class="chart-svg" role="img" aria-label="График охвата">
-							<defs>
-								<linearGradient id="studio-chart-area" x1="0" y1="0" x2="0" y2="1">
-									<stop offset="0%" stop-color="var(--text)" stop-opacity="0.16"></stop>
-									<stop offset="100%" stop-color="var(--text)" stop-opacity="0"></stop>
-								</linearGradient>
-							</defs>
-							{#each [30, 80, 130, 190] as y}<line x1="0" y1={y} x2="800" y2={y} stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="4 6" />{/each}
-							<path d={areaPath} fill="url(#studio-chart-area)" />
-							<path d={linePath} fill="none" stroke="var(--text)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" pathLength="1" class="chart-line" />
+						<div class="chart-y-labels" aria-hidden="true">
+							<span>{chartMetric === 'views' ? formatCompact(chartScale) : formatDuration(chartScale)}</span>
+							{#if chartScale > 1}<span>{chartMetric === 'views' ? formatCompact(chartScale / 2) : formatDuration(chartScale / 2)}</span>{/if}
+							<span>0</span>
+						</div>
+						<svg viewBox="0 0 800 210" preserveAspectRatio="none" class="chart-svg" role="img" aria-label={chartMetric === 'views' ? 'Просмотры по дням' : 'Время просмотра по дням'}>
+							{#each chartScale > 1 ? [35, 112.5, 190] : [35, 190] as y}<line x1="56" y1={y} x2="790" y2={y} stroke="var(--border-strong)" stroke-width="1" stroke-dasharray={y === 190 ? undefined : '4 6'} />{/each}
+							{#each chartBuckets as bucket, i}
+								{@const value = bucket[chartMetric]}
+								{@const height = value > 0 ? Math.max(5, (value / chartScale) * 155) : 0}
+								<rect x={56 + (i + 0.5) * chartStep - chartBarWidth / 2} y={190 - height} width={chartBarWidth} height={height} rx={Math.min(5, chartBarWidth / 3)} fill="var(--text)" opacity={chartHover === null || chartHover === i ? 0.92 : 0.35} class="chart-bar" />
+							{/each}
 							{#if hoverPoint}
-								<line x1={hoverPoint.x} y1="24" x2={hoverPoint.x} y2="190" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 5" />
-								<circle cx={hoverPoint.x} cy={hoverPoint.y} r="4.5" fill="var(--text)" stroke="var(--bg-elevated)" stroke-width="2" />
+								<line x1={56 + ((chartHover ?? 0) + 0.5) * chartStep} y1="28" x2={56 + ((chartHover ?? 0) + 0.5) * chartStep} y2="190" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 5" />
 							{/if}
 							<rect
-								x="0"
+								x="56"
 								y="0"
-								width="800"
+								width="734"
 								height="210"
 								fill="transparent"
 								role="presentation"
@@ -515,16 +513,16 @@
 						{#if hoverPoint}
 							<div
 								class="chart-tip"
-								style="left:{Math.min(88, Math.max(12, (hoverPoint.x / 800) * 100))}%"
+								style="left:{Math.min(88, Math.max(12, ((56 + ((chartHover ?? 0) + 0.5) * chartStep) / 800) * 100))}%"
 							>
-								<span>{formatDateShort(hoverPoint.date)}</span>
-								<strong>{formatViews(hoverPoint.views)}</strong>
+								<span>{formatDateShort(hoverPoint.start)}{hoverPoint.start !== hoverPoint.end ? ` — ${formatDateShort(hoverPoint.end)}` : ''}</span>
+								<strong>{chartMetric === 'views' ? formatViews(hoverPoint.views) : formatDuration(hoverPoint.watchSeconds)}</strong>
 							</div>
 						{/if}
 						<div class="chart-axis">
-							<span>{formatDateShort(series[0].date)}</span>
-							<span>{formatDateShort(series[Math.floor(series.length / 2)].date)}</span>
-							<span>{formatDateShort(series[series.length - 1].date)}</span>
+							<span>{formatDateShort(chartBuckets[0].start)}</span>
+							<span>{formatDateShort(chartBuckets[Math.floor(chartBuckets.length / 2)].start)}</span>
+							<span>{formatDateShort(chartBuckets[chartBuckets.length - 1].end)}</span>
 						</div>
 					</div>
 				{:else}
@@ -1076,16 +1074,23 @@
 		overflow: visible;
 	}
 
-	.chart-line {
-		stroke-dasharray: 1;
-		stroke-dashoffset: 1;
-		animation: chart-draw 1.1s cubic-bezier(0.16, 1, 0.3, 1) 0.08s forwards;
+	.chart-y-labels {
+		position: absolute;
+		top: 43px;
+		left: 0;
+		display: flex;
+		height: 165px;
+		width: 5%;
+		flex-direction: column;
+		justify-content: space-between;
+		align-items: flex-start;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-tertiary);
 	}
 
-	@keyframes chart-draw {
-		to {
-			stroke-dashoffset: 0;
-		}
+	.chart-bar {
+		transition: opacity 0.2s ease;
 	}
 
 	.chart-tip {
@@ -1125,6 +1130,7 @@
 		font-size: 11px;
 		font-variant-numeric: tabular-nums;
 		color: var(--text-tertiary);
+		padding-left: 7%;
 	}
 
 	.bar {
@@ -1235,13 +1241,12 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.studio-tab-panel,
-		.chart-line {
+		.studio-tab-panel {
 			animation: none;
 		}
 
-		.chart-line {
-			stroke-dashoffset: 0;
+		.chart-bar {
+			transition: none;
 		}
 
 		.bar {

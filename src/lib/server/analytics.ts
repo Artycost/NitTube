@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { db } from './db';
-import { comments, likes, streams, streamMessages, subscriptions, user, videoViews, videos, watchHistory } from './db/schema';
+import { comments, likes, streams, streamMessages, subscriptions, user, videoViews, videos } from './db/schema';
 
 const DAY_MS = 86_400_000;
 const VIEWER_COOKIE = 'vt_viewer';
@@ -144,62 +144,11 @@ export function getViewerKey(cookies: Cookies, userId?: string | null): string {
 	return key;
 }
 
-/** Записывает событие просмотра. */
-export async function recordVideoView(input: {
-	videoId: string;
-	viewerId?: string | null;
-	viewerKey: string;
-	source?: 'watch' | 'short' | 'channel';
-}): Promise<void> {
-	try {
-		await db.insert(videoViews).values({
-			id: randomUUID(),
-			videoId: input.videoId,
-			viewerId: input.viewerId ?? null,
-			viewerKey: input.viewerKey,
-			source: input.source ?? 'watch'
-		});
-	} catch {
-		// Аналитика не должна ломать просмотр видео.
-	}
-}
-
-/**
- * Накапливает фактически просмотренное время в последнем событии просмотра.
- * Дельта считается по прогрессу плеера и ограничивается, чтобы перемотка
- * вперёд не превращалась в «просмотренное» время.
- */
-export async function addWatchTime(
-	videoId: string,
-	viewerKey: string,
-	seconds: number
-): Promise<void> {
-	const delta = Math.max(0, Math.min(30, Math.floor(seconds)));
-	if (!delta) return;
-
-	try {
-		const [latest] = await db
-			.select({ id: videoViews.id })
-			.from(videoViews)
-			.where(and(eq(videoViews.videoId, videoId), eq(videoViews.viewerKey, viewerKey)))
-			.orderBy(desc(videoViews.createdAt))
-			.limit(1);
-
-		if (!latest) return;
-		await db
-			.update(videoViews)
-			.set({ secondsWatched: sql`${videoViews.secondsWatched} + ${delta}` })
-			.where(eq(videoViews.id, latest.id));
-	} catch {
-		// Аналитика не должна ломать сохранение прогресса.
-	}
-}
-
 export async function getChannelAnalytics(userId: string): Promise<ChannelAnalytics> {
 	const now = new Date();
 	const today = startOfUtcDay(now);
 
-	const [videoRows, viewRows, historyRows, likeRows, commentRows, subRows, recentSubscribers, recentComments, recentStreamMessages] =
+	const [videoRows, viewRows, likeRows, commentRows, subRows, recentSubscribers, recentComments, recentStreamMessages] =
 		await Promise.all([
 			db
 				.select({
@@ -223,23 +172,13 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 					viewerId: videoViews.viewerId,
 					viewerKey: videoViews.viewerKey,
 					secondsWatched: videoViews.secondsWatched,
+					source: videoViews.source,
 					createdAt: videoViews.createdAt
 				})
 				.from(videoViews)
 				.innerJoin(videos, eq(videoViews.videoId, videos.id))
 				.where(eq(videos.userId, userId))
 				.orderBy(asc(videoViews.createdAt)),
-			db
-				.select({
-					videoId: watchHistory.videoId,
-					userId: watchHistory.userId,
-					progress: watchHistory.progress,
-					completed: watchHistory.completed,
-					updatedAt: watchHistory.updatedAt
-				})
-				.from(watchHistory)
-				.innerJoin(videos, eq(watchHistory.videoId, videos.id))
-				.where(eq(videos.userId, userId)),
 			db
 				.select({
 					videoId: likes.videoId,
@@ -308,44 +247,28 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 		]);
 
 	const videoMap = new Map(videoRows.map((video) => [video.id, video]));
-	const videoIdsWithEvents = new Set(viewRows.map((row) => row.videoId));
+	const qualifiedViews = viewRows.filter((row) => row.source.startsWith('qualified_'));
 	const firstVideoAt = videoRows.length
 		? new Date(Math.min(...videoRows.map((video) => video.publishedAt.getTime())))
 		: today;
 
 	const countViews = (start: Date | null, end: Date) => {
 		const eventsByVideo = new Map<string, number>();
-		const historyByVideo = new Map<string, number>();
-
-		for (const event of viewRows) {
+		for (const event of qualifiedViews) {
 			if (!inWindow(event.createdAt, start, end)) continue;
 			eventsByVideo.set(event.videoId, (eventsByVideo.get(event.videoId) ?? 0) + 1);
 		}
-		for (const row of historyRows) {
-			if (!inWindow(row.updatedAt, start, end)) continue;
-			historyByVideo.set(row.videoId, (historyByVideo.get(row.videoId) ?? 0) + 1);
-		}
-
-		return videoRows.reduce((total, video) => {
-			const events = eventsByVideo.get(video.id) ?? 0;
-			if (events > 0) return total + events;
-			// Для просмотров, случившихся до включения событий аналитики,
-			// используем реальные записи истории просмотров.
-			if (videoIdsWithEvents.has(video.id)) return total;
-			return total + (historyByVideo.get(video.id) ?? 0);
-		}, 0);
+		return sum([...eventsByVideo.values()]);
 	};
 
 	const buildRange = (key: AnalyticsRangeKey, days: number | null): AnalyticsRange => {
 		const since = days ? addDays(today, -(days - 1)) : null;
-		const events = viewRows.filter((row) => inWindow(row.createdAt, since, now));
-		const history = historyRows.filter((row) => inWindow(row.updatedAt, since, now));
+		const events = qualifiedViews.filter((row) => inWindow(row.createdAt, since, now));
 		const rangeLikes = likeRows.filter((row) => inWindow(row.createdAt, since, now));
 		const rangeComments = commentRows.filter((row) => inWindow(row.createdAt, since, now));
 		const rangeSubs = subRows.filter((row) => inWindow(row.createdAt, since, now));
 
 		const eventsByVideo = new Map<string, number>();
-		const historyByVideo = new Map<string, number>();
 		const likesByVideo = new Map<string, number>();
 		const dislikesByVideo = new Map<string, number>();
 		const commentsByVideo = new Map<string, number>();
@@ -355,25 +278,23 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 
 		for (const event of events) {
 			eventsByVideo.set(event.videoId, (eventsByVideo.get(event.videoId) ?? 0) + 1);
-			if (event.viewerId === null && event.secondsWatched > 0) {
+			if (event.secondsWatched > 0) {
 				watchByVideo.set(
 					event.videoId,
 					(watchByVideo.get(event.videoId) ?? 0) + event.secondsWatched
 				);
 			}
-		}
-
-		for (const row of history) {
-			historyByVideo.set(row.videoId, (historyByVideo.get(row.videoId) ?? 0) + 1);
-			watchByVideo.set(row.videoId, (watchByVideo.get(row.videoId) ?? 0) + row.progress);
-			if (row.completed) {
-				completedByVideo.set(row.videoId, (completedByVideo.get(row.videoId) ?? 0) + 1);
+			const duration = videoMap.get(event.videoId)?.duration ?? 0;
+			if (duration > 0 && event.secondsWatched >= duration * 0.9) {
+				completedByVideo.set(event.videoId, (completedByVideo.get(event.videoId) ?? 0) + 1);
 			}
-			const duration = videoMap.get(row.videoId)?.duration ?? 0;
+		}
+		for (const event of events) {
+			const duration = videoMap.get(event.videoId)?.duration ?? 0;
 			if (duration > 0) {
-				const percents = percentByVideo.get(row.videoId) ?? [];
-				percents.push(Math.min(100, (row.progress / duration) * 100));
-				percentByVideo.set(row.videoId, percents);
+				const percents = percentByVideo.get(event.videoId) ?? [];
+				percents.push(Math.min(100, (event.secondsWatched / duration) * 100));
+				percentByVideo.set(event.videoId, percents);
 			}
 		}
 
@@ -391,9 +312,6 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 		const videoStats: AnalyticsVideoRow[] = videoRows
 			.map((video) => {
 				const videoEvents = eventsByVideo.get(video.id) ?? 0;
-				const legacyHistory = videoIdsWithEvents.has(video.id)
-					? 0
-					: (historyByVideo.get(video.id) ?? 0);
 				const percents = percentByVideo.get(video.id) ?? [];
 
 				return {
@@ -405,7 +323,7 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 					duration: video.duration,
 					isShort: Boolean(video.isShort),
 					createdAt: video.createdAt.toISOString(),
-					views: days === null ? video.viewCount : videoEvents + legacyHistory,
+					views: days === null ? video.viewCount : videoEvents,
 					likes: likesByVideo.get(video.id) ?? 0,
 					dislikes: dislikesByVideo.get(video.id) ?? 0,
 					comments: commentsByVideo.get(video.id) ?? 0,
@@ -423,19 +341,15 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 		const likesCount = rangeLikes.filter((row) => row.type === 1).length;
 		const dislikesCount = rangeLikes.filter((row) => row.type === -1).length;
 		const commentsCount = rangeComments.length;
-		const sessions = history.length;
+		const sessions = events.length;
 
 		const uniqueKeys = new Set<string>();
 		for (const event of events) uniqueKeys.add(event.viewerKey);
-		for (const row of history) {
-			if (!videoIdsWithEvents.has(row.videoId)) uniqueKeys.add(`u:${row.userId}`);
-		}
 
-		const allPercents: number[] = [];
-		for (const row of history) {
-			const duration = videoMap.get(row.videoId)?.duration ?? 0;
-			if (duration > 0) allPercents.push(Math.min(100, (row.progress / duration) * 100));
-		}
+		const allPercents = events.flatMap((event) => {
+			const duration = videoMap.get(event.videoId)?.duration ?? 0;
+			return duration > 0 ? [Math.min(100, (event.secondsWatched / duration) * 100)] : [];
+		});
 
 		const chartDays =
 			days ??
@@ -457,32 +371,13 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 			});
 		}
 
-		for (const video of videoRows) {
-			if (videoIdsWithEvents.has(video.id)) {
-				for (const event of viewRows) {
-					if (event.videoId !== video.id || !inWindow(event.createdAt, chartStart, now)) continue;
-					const point = dailyMap.get(dayKey(event.createdAt));
-					if (point) point.views += 1;
-				}
-			} else {
-				for (const row of historyRows) {
-					if (row.videoId !== video.id || !inWindow(row.updatedAt, chartStart, now)) continue;
-					const point = dailyMap.get(dayKey(row.updatedAt));
-					if (point) point.views += 1;
-				}
-			}
-		}
-
-		for (const row of historyRows) {
-			if (!inWindow(row.updatedAt, chartStart, now)) continue;
-			const point = dailyMap.get(dayKey(row.updatedAt));
-			if (point) point.watchSeconds += row.progress;
-		}
-		for (const event of viewRows) {
-			if (event.viewerId !== null || event.secondsWatched <= 0) continue;
+		for (const event of qualifiedViews) {
 			if (!inWindow(event.createdAt, chartStart, now)) continue;
 			const point = dailyMap.get(dayKey(event.createdAt));
-			if (point) point.watchSeconds += event.secondsWatched;
+			if (point) {
+				point.views += 1;
+				point.watchSeconds += event.secondsWatched;
+			}
 		}
 		for (const row of likeRows) {
 			if (row.type !== 1 || !inWindow(row.createdAt, chartStart, now)) continue;
@@ -504,21 +399,12 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 		if (days) {
 			const previousEnd = new Date((since as Date).getTime() - 1);
 			const previousStart = addDays(since as Date, -days);
-			const previousEvents = viewRows.filter((row) =>
+			const previousEvents = qualifiedViews.filter((row) =>
 				inWindow(row.createdAt, previousStart, previousEnd)
-			);
-			const previousHistory = historyRows.filter((row) =>
-				inWindow(row.updatedAt, previousStart, previousEnd)
 			);
 			previous = {
 				views: countViews(previousStart, previousEnd),
-				watchSeconds:
-					sum(previousHistory.map((row) => row.progress)) +
-					sum(
-						previousEvents
-							.filter((row) => row.viewerId === null)
-							.map((row) => row.secondsWatched)
-					),
+				watchSeconds: sum(previousEvents.map((row) => row.secondsWatched)),
 				likes: likeRows.filter(
 					(row) => row.type === 1 && inWindow(row.createdAt, previousStart, previousEnd)
 				).length,
@@ -540,7 +426,7 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 			avgViewSeconds: sessions ? Math.round(watchSeconds / sessions) : 0,
 			avgViewPercent: allPercents.length ? Math.round(sum(allPercents) / allPercents.length) : 0,
 			sessions,
-			completed: sum(history.map((row) => (row.completed ? 1 : 0))),
+			completed: sum([...completedByVideo.values()]),
 			likes: likesCount,
 			dislikes: dislikesCount,
 			comments: commentsCount,
@@ -555,13 +441,7 @@ export async function getChannelAnalytics(userId: string): Promise<ChannelAnalyt
 		};
 	};
 
-	const lifetimeWatchSeconds =
-		sum(historyRows.map((row) => row.progress)) +
-		sum(
-			viewRows
-				.filter((row) => row.viewerId === null)
-				.map((row) => row.secondsWatched)
-		);
+	const lifetimeWatchSeconds = sum(qualifiedViews.map((row) => row.secondsWatched));
 
 	return {
 		generatedAt: now.toISOString(),
